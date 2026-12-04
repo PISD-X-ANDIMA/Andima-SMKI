@@ -37,8 +37,7 @@ export type LoginLogRecord = {
 export async function fetchLoginLogs(
   date?: string
 ): Promise<LoginLogRecord[]> {
-  try {
-    const { data, error } = await supabase
+    let query = supabase
       .from("b3_log_login")
       .select(`
         id,
@@ -52,31 +51,17 @@ export async function fetchLoginLogs(
         waktu_logout
       `);
 
+    if (date) query = query.eq("tanggal", date);
+
+    const { data, error } = await query
+      .order("tanggal", { ascending: false })
+      .order("waktu_login", { ascending: false });
+
     if (error) {
-      console.error("Gagal mengambil log login:", error);
-      return [];
+      throw new Error("Gagal mengambil riwayat login.");
     }
 
-    const logs = (data ?? []) as LoginLogRecord[];
-
-    return logs
-      .filter((log) => !date || log.tanggal === date)
-      .sort((left, right) => {
-        const dateComparison = right.tanggal.localeCompare(
-          left.tanggal
-        );
-
-        return (
-          dateComparison ||
-          (right.waktu_login ?? "").localeCompare(
-            left.waktu_login ?? ""
-          )
-        );
-      });
-  } catch (error) {
-    console.error("Error fetchLoginLogs:", error);
-    return [];
-  }
+    return (data ?? []) as LoginLogRecord[];
 }
 
 export async function recordLogin(): Promise<void> {

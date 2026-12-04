@@ -122,6 +122,7 @@ export default function LogLoginPage() {
   }, [router]);
 
   useEffect(() => {
+    if (isLoading) return;
     let isCurrent = true;
 
     const loadLoginLogs = async () => {
@@ -149,7 +150,7 @@ export default function LogLoginPage() {
     return () => {
       isCurrent = false;
     };
-  }, [selectedDate]);
+  }, [isLoading, selectedDate]);
 
   const handleLogout = async () => {
     await recordLogout();
