@@ -268,7 +268,7 @@ export default function SmkiPage() {
       }
 
       if (data) {
-        const mappedData: Employee[] = data.map((item: any) => {
+        const mappedData: Employee[] = data.map((item) => {
           const name = item.full_name || "Karyawan";
           const firstChar = name.trim().charAt(0).toUpperCase();
 
@@ -389,13 +389,19 @@ export default function SmkiPage() {
     const willBeActive = !statusConfirmEmployee.isActive;
 
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("b2_register")
         .update({ is_active: willBeActive })
-        .eq("email", statusConfirmEmployee.email);
+        .eq("id", targetId)
+        .select("id, is_active");
 
       if (error) {
         alert("Gagal memperbarui status keaktifan di database: " + error.message);
+        return;
+      }
+
+      if (data?.length !== 1 || data[0].id !== targetId || data[0].is_active !== willBeActive) {
+        alert("Perubahan status belum terkonfirmasi. Periksa izin akun dan coba lagi.");
         return;
       }
 
@@ -409,7 +415,7 @@ export default function SmkiPage() {
       );
       setSuccessEmployeeName(statusConfirmEmployee.name);
       setIsSuccessModalOpen(true);
-    } catch (err) {
+    } catch {
       alert("Terjadi kesalahan sistem saat memperbarui status.");
     } finally {
       setStatusConfirmEmployee(null);
@@ -486,7 +492,7 @@ export default function SmkiPage() {
       const selectedDeptUuid = DEPARTMENT_UUID_MAP[editForm.department];
       const selectedPosUuid = POSITION_UUID_MAP[editForm.position];
 
-      const updateData: Record<string, any> = {
+      const updateData: Record<string, string> = {
       full_name: editForm.name.trim(),
       email: editForm.email.trim(),
       phone: editForm.phone.trim(),
@@ -738,7 +744,7 @@ export default function SmkiPage() {
                   type="text"
                   placeholder="Search by name or email..."
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => { setSearchQuery(e.target.value); setCurrentPageNum(1); }}
                   style={{
                     width: "100%",
                     border: 0,
@@ -751,7 +757,7 @@ export default function SmkiPage() {
 
                 {searchQuery && (
                   <button
-                    onClick={() => setSearchQuery("")}
+                  onClick={() => { setSearchQuery(""); setCurrentPageNum(1); }}
                     style={{
                       background: "transparent",
                       border: 0,
@@ -798,7 +804,7 @@ export default function SmkiPage() {
                 {isFilterOpen && (
                   <div style={{ position: "absolute", left: 0, top: "42px", background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "12px", boxShadow: "0 10px 15px -3px rgba(0,0,0,0.1)", zIndex: 30, width: "220px", overflow: "hidden" }}>
                     <button
-                      onClick={() => { setSelectedDepartment("All"); setIsFilterOpen(false); }}
+                      onClick={() => { setSelectedDepartment("All"); setCurrentPageNum(1); setIsFilterOpen(false); }}
                       style={{ width: "100%", padding: "10px 16px", background: selectedDepartment === "All" ? "#f1f5f9" : "transparent", color: selectedDepartment === "All" ? "#0f172a" : "#475569", border: 0, textAlign: "left", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}
                     >
                       All
@@ -806,7 +812,7 @@ export default function SmkiPage() {
                     {DEPARTMENT_OPTIONS.map((dept) => (
                       <button
                         key={dept}
-                        onClick={() => { setSelectedDepartment(dept); setIsFilterOpen(false); }}
+                        onClick={() => { setSelectedDepartment(dept); setCurrentPageNum(1); setIsFilterOpen(false); }}
                         style={{ width: "100%", padding: "10px 16px", background: selectedDepartment === dept ? "#f1f5f9" : "transparent", color: selectedDepartment === dept ? "#0f172a" : "#475569", border: 0, textAlign: "left", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}
                       >
                         {dept}
@@ -821,7 +827,7 @@ export default function SmkiPage() {
             {/* 3. TABEL DATA (DI BAWAH FILTER) */}
             <div style={{ background: "#ffffff", borderRadius: "6px", border: "1px solid #e2e8f0", overflow: "hidden", width: "100%" }}>
               <div style={{ display: "grid", gridTemplateColumns: "1.3fr 1.3fr 1.2fr 1.2fr 0.6fr", alignItems: "center", padding: "10px 16px", background: "#f8fafc", color: "#64748b", fontSize: "11px", fontWeight: 800, letterSpacing: "0.5px", borderBottom: "1px solid #e2e8f0" }}>
-                <div>EMPLOYEE'S NAME</div>
+                <div>EMPLOYEE&apos;S NAME</div>
                 <div>E-MAIL</div>
                 <div>DEPARTMENT</div>
                 <div>POSITION</div>
