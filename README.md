@@ -1,6 +1,6 @@
 # Dokumentasi SMKI Andima
 
-SMKI merupakan bagian dari aplikasi Andima untuk membantu tim yang berwenang memantau akun karyawan dan riwayat aktivitas. Dokumen ini menjelaskan implementasi SMKI di workspace **Andima-MID / PISD-B**; versi pada branch terpisah di repositori Andima-SMKI dapat berbeda.
+SMKI merupakan bagian dari aplikasi Andima untuk membantu tim yang berwenang memantau akun karyawan dan riwayat aktivitas. Dokumen ini menjelaskan implementasi SMKI di repositori **PISD-X-ANDIMA/Andima-SMKI**.
 
 ## Fitur
 
@@ -21,8 +21,8 @@ Tampilan dan tindakan yang tersedia bergantung pada akun, departemen, dan kebija
 ## Instalasi dan menjalankan
 
 ```bash
-git clone https://github.com/MID-B/PISD-B.git
-cd PISD-B
+git clone https://github.com/PISD-X-ANDIMA/Andima-SMKI.git
+cd Andima-SMKI
 npm ci
 ```
 
@@ -86,7 +86,6 @@ SQL terkait SMKI tersedia di:
 - `supabase/migrations/202610130001_activity_logging.sql` untuk perubahan log aktivitas.
 - `supabase/manual/` untuk skrip akses Account Maintains.
 - `supabase/sql/close-stale-login-logs.sql` untuk pemeliharaan riwayat login.
-- `neon/` untuk skrip percobaan Neon Auth dan query perbandingan data.
 
 Skrip tersebut tidak otomatis diterapkan aplikasi. Sebelum menjalankan, baca seluruh isi dan prasyaratnya, identifikasi project dan branch, periksa apakah perubahan sudah diterapkan, siapkan backup dan rollback, lalu uji pada lingkungan terisolasi. Skrip Supabase dapat dijalankan melalui SQL Editor atau `psql` pada target yang benar; jangan menjalankan seluruh folder sebagai satu paket. Untuk SQL Neon gunakan koneksi direct/unpooled. Catat hasil penerapan dan verifikasi fungsi serta kebijakan akses setelahnya. Status penerapan seluruh skrip pada database production belum diverifikasi.
 
@@ -122,6 +121,6 @@ app/api/login-log/          Endpoint riwayat sesi
 app/api/smki/               Endpoint alternatif terkait Neon
 components/                 Komponen bersama, termasuk sidebar
 lib/ dan query/             Autentikasi, koneksi dan query
-supabase/ dan neon/         SQL dan pemeriksaan manual
+supabase/                   SQL dan pemeriksaan manual
 tests/unit/                 Tes dengan mock
 ```
