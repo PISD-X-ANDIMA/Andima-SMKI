@@ -5,7 +5,7 @@ import { CalendarDays, RotateCcw, Search, X } from 'lucide-react';
 import { supabase } from '@/lib/supabaseClient';
 import { loadAccountHistories } from './data';
 import {
-  detailPage, displayActivityDescription, displayDateTime, filterAccountSummaries, firstMatchingPage, initials, jakartaDay, sessionMatchesDate,
+  detailPage, displayActivityDescription, displayDateTime, filterAccountSummaries, firstMatchingPage, initials, jakartaDay, activityDateRangeError, dayMatchesRange, sessionMatchesRange,
   type AccountHistory,
 } from './model';
 
@@ -45,7 +45,8 @@ export default function LogActivity({ active }: { active: boolean }) {
   const [reload, setReload] = useState(0);
   const [search, setSearch] = useState('');
   const [departmentId, setDepartmentId] = useState('');
-  const [date, setDate] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [requestedAccountPage, setRequestedAccountPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<HistoryTab>('activity');
@@ -96,7 +97,9 @@ export default function LogActivity({ active }: { active: boolean }) {
     } else if (dialog?.open) dialog.close();
   }, [active, selectedId]);
 
-  const rows = useMemo(() => filterAccountSummaries(accounts, { search, departmentId, date }), [accounts, search, departmentId, date]);
+  const rangeError = activityDateRangeError(startDate, endDate);
+  const hasDateRange = Boolean(startDate || endDate);
+  const rows = useMemo(() => filterAccountSummaries(accounts, { search, departmentId, startDate, endDate }), [accounts, search, departmentId, startDate, endDate]);
   const accountTotalPages = Math.max(1, Math.ceil(rows.length / ACCOUNT_PAGE_SIZE));
   const accountPage = Math.min(requestedAccountPage, accountTotalPages);
   const accountOffset = (accountPage - 1) * ACCOUNT_PAGE_SIZE;
@@ -108,30 +111,31 @@ export default function LogActivity({ active }: { active: boolean }) {
   }, [accounts]);
   const selected = accounts.find((account) => account.id === selectedId);
   const latestSession = selected?.sessions[0];
-  const activityPage = detailPage(selected?.activities ?? [], requestedPage);
-  const loginPage = detailPage(selected?.sessions ?? [], requestedPage);
+  const activityPage = detailPage(selected?.activities ?? [], requestedPage, 10);
+  const loginPage = detailPage(selected?.sessions ?? [], requestedPage, 10);
   const currentPage = tab === 'activity' ? activityPage : loginPage;
   const total = tab === 'activity' ? selected?.activities.length ?? 0 : selected?.sessions.length ?? 0;
-  const matchCount = !selected || !date ? 0 : tab === 'activity'
-    ? selected.activities.filter((activity) => jakartaDay(activity.created_at) === date).length
-    : selected.sessions.filter((session) => sessionMatchesDate(session, date)).length;
+  const matchesActivity = (activity: AccountHistory['activities'][number]) => dayMatchesRange(jakartaDay(activity.created_at), startDate, endDate);
+  const matchesSession = (session: AccountHistory['sessions'][number]) => sessionMatchesRange(session, startDate, endDate);
+  const matchCount = !selected || !hasDateRange ? 0 : tab === 'activity'
+    ? selected.activities.filter(matchesActivity).length
+    : selected.sessions.filter(matchesSession).length;
 
   function openAccount(account: AccountHistory) {
-    const activityMatch = (activity: AccountHistory['activities'][number]) => jakartaDay(activity.created_at) === date;
-    const showLogin = account.activities.length === 0 || Boolean(date && !account.activities.some(activityMatch)
-      && account.sessions.some((session) => sessionMatchesDate(session, date)));
+    const showLogin = account.activities.length === 0 || Boolean(hasDateRange && !account.activities.some(matchesActivity)
+      && account.sessions.some(matchesSession));
     setTab(showLogin ? 'login' : 'activity');
-    setRequestedPage(!date ? 1 : showLogin
-      ? firstMatchingPage(account.sessions, (session) => sessionMatchesDate(session, date))
-      : firstMatchingPage(account.activities, activityMatch));
+    setRequestedPage(!hasDateRange ? 1 : showLogin
+      ? firstMatchingPage(account.sessions, matchesSession, 10)
+      : firstMatchingPage(account.activities, matchesActivity, 10));
     setSelectedId(account.id);
   }
   function changeTab(next: HistoryTab) {
     setTab(next);
-    if (!selected || !date) { setRequestedPage(1); return; }
+    if (!selected || !hasDateRange) { setRequestedPage(1); return; }
     setRequestedPage(next === 'activity'
-      ? firstMatchingPage(selected.activities, (activity) => jakartaDay(activity.created_at) === date)
-      : firstMatchingPage(selected.sessions, (session) => sessionMatchesDate(session, date)));
+      ? firstMatchingPage(selected.activities, matchesActivity, 10)
+      : firstMatchingPage(selected.sessions, matchesSession, 10));
   }
 
   return (
@@ -145,15 +149,11 @@ export default function LogActivity({ active }: { active: boolean }) {
           <option value="">All Department</option>
           {departments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}
         </select>
-        <div className={`relative flex h-10 shrink-0 items-center rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-700 shadow-2xs focus-within:border-purple-400 focus-within:ring-2 focus-within:ring-purple-100 ${date ? 'w-40 justify-between px-3.5' : 'w-10 justify-center'}`}>
-          {date && <span aria-hidden="true">{date.split('-').reverse().join('/')}</span>}
-          <CalendarDays aria-hidden="true" className="h-4 w-4 shrink-0" />
-          <input type="date" aria-label="Filter Date" value={date} onClick={(event) => {
-            try { event.currentTarget.showPicker?.(); } catch { /* Keep native date input available when the browser cannot open its picker. */ }
-          }} onChange={(event) => { setDate(event.target.value); setRequestedAccountPage(1); }} className="absolute inset-0 h-full w-full cursor-pointer opacity-0 [color-scheme:light]" />
-        </div>
-        <button type="button" onClick={() => { setSearch(''); setDepartmentId(''); setDate(''); setRequestedAccountPage(1); }} className="flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-transparent px-3.5 text-xs font-semibold text-slate-600 hover:border-slate-200 hover:bg-slate-50 hover:text-purple-600 focus-visible:outline-2 focus-visible:outline-blue-500"><RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />Reset</button>
+        <label className="flex items-center gap-2 text-xs"><CalendarDays aria-hidden="true" className="h-4 w-4" />Dari <input type="date" aria-label="Tanggal mulai" value={startDate} onChange={(event) => { setStartDate(event.target.value); setRequestedAccountPage(1); }} className="h-10 rounded-xl border border-slate-200 px-2" /></label>
+        <label className="flex items-center gap-2 text-xs">Sampai <input type="date" aria-label="Tanggal akhir" value={endDate} onChange={(event) => { setEndDate(event.target.value); setRequestedAccountPage(1); }} className="h-10 rounded-xl border border-slate-200 px-2" /></label>
+        <button type="button" onClick={() => { setSearch(''); setDepartmentId(''); setStartDate(''); setEndDate(''); setRequestedAccountPage(1); }} className="flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-transparent px-3.5 text-xs font-semibold text-slate-600 hover:border-slate-200 hover:bg-slate-50 hover:text-purple-600 focus-visible:outline-2 focus-visible:outline-blue-500"><RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />Reset</button>
       </div>
+      {rangeError && <p role="alert" className="mb-3 text-xs text-red-700">{rangeError}</p>}
       {error && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">Gagal memuat Log Activity: {error} <button type="button" onClick={() => setReload((value) => value + 1)} className="cursor-pointer underline">Coba lagi</button></div>}
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <table aria-label="Daftar akun Log Activity" className="w-full min-w-[850px] table-fixed border-collapse text-left text-xs text-slate-800 [&_td]:px-4 [&_td]:py-4 [&_th]:px-4 [&_th]:py-3">
@@ -203,20 +203,20 @@ export default function LogActivity({ active }: { active: boolean }) {
                 <button id="account-activity-tab" type="button" role="tab" aria-selected={tab === 'activity'} aria-controls="account-history-panel" onClick={() => changeTab('activity')} className={`cursor-pointer border-b-2 px-2 py-3 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-blue-500 ${tab === 'activity' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500'}`}>Activity ({selected.activities.length})</button>
                 <button id="account-login-tab" type="button" role="tab" aria-selected={tab === 'login'} aria-controls="account-history-panel" onClick={() => changeTab('login')} className={`cursor-pointer border-b-2 px-2 py-3 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-blue-500 ${tab === 'login' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500'}`}>Login History ({selected.sessions.length})</button>
               </div>
-              {date && <p role="status" className="my-2 rounded-full bg-amber-100 px-2.5 py-1 text-[10px] text-slate-900">{matchCount} sesuai filter tanggal {date}</p>}
+              {hasDateRange && <p role="status" className="my-2 rounded-full bg-amber-100 px-2.5 py-1 text-[10px] text-slate-900">{matchCount} sesuai filter tanggal {startDate || 'awal'} sampai {endDate || 'akhir'}</p>}
             </div>
             <div id="account-history-panel" role="tabpanel" aria-labelledby={tab === 'activity' ? 'account-activity-tab' : 'account-login-tab'} tabIndex={0} className="min-h-0 flex-1 overflow-auto focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-blue-500">
               {tab === 'activity' ? <table aria-label="Riwayat aktivitas akun" className="w-full min-w-[580px] table-fixed border-collapse text-left text-xs [&_td]:px-4 [&_td]:py-4 [&_th]:px-4 [&_th]:py-3">
                 <colgroup><col className="w-[19%]" /><col className="w-[15%]" /><col className="w-[40%]" /><col className="w-[26%]" /></colgroup>
                 <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] tracking-wide text-slate-600"><tr className="border-b border-slate-200"><th scope="col">IP ADDRESS</th><th scope="col">BROWSER</th><th scope="col">DESCRIPTION</th><th scope="col">DATE TIME</th></tr></thead>
                 <tbody>{activityPage.rows.length ? activityPage.rows.map((activity) => {
-                  const highlighted = Boolean(date && jakartaDay(activity.created_at) === date);
+                  const highlighted = hasDateRange && matchesActivity(activity);
                   return <tr key={activity.id} className={`border-b border-slate-200 ${highlighted ? 'bg-amber-100' : 'bg-white'}`}><td className={`break-words ${highlighted ? 'shadow-[inset_4px_0_0_#2563eb]' : ''}`}>{activity.ip_address || '-'}</td><td className="break-words">{activity.browser}</td><td className="whitespace-pre-wrap break-words">{displayActivityDescription(activity.description)}</td><td>{displayDateTime(activity.created_at)}</td></tr>;
                 }) : <tr><td colSpan={4} className="text-slate-500">Belum ada aktivitas.</td></tr>}</tbody>
               </table> : <table aria-label="Riwayat login akun" className="w-full min-w-[420px] table-fixed border-collapse text-left text-xs [&_td]:px-4 [&_td]:py-4 [&_th]:px-4 [&_th]:py-3">
                 <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] tracking-wide text-slate-600"><tr className="border-b border-slate-200"><th scope="col">LOGIN</th><th scope="col">LOGOUT</th></tr></thead>
                 <tbody>{loginPage.rows.length ? loginPage.rows.map((session) => {
-                  const highlighted = sessionMatchesDate(session, date);
+                  const highlighted = hasDateRange && matchesSession(session);
                   return <tr key={session.id} className={`border-b border-slate-200 ${highlighted ? 'bg-amber-100' : 'bg-white'}`}><td className={highlighted ? 'shadow-[inset_4px_0_0_#2563eb]' : ''}>{displayDateTime(session.loginAt)}</td><td>{displayDateTime(session.logoutAt)}</td></tr>;
                 }) : <tr><td colSpan={2} className="text-slate-500">Belum ada riwayat login.</td></tr>}</tbody>
               </table>}
