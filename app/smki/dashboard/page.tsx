@@ -2,13 +2,14 @@
 
 import React, { Suspense, useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Text, LanguageInput, LanguageSwitcher, useUiText, getUiText } from "@/components/language";
+import { Text, LanguageSwitcher, useUiText, getUiText } from "@/components/language";
 import ProfileContent from "@/components/profile/ProfileContent";
 import LogActivity from "@/app/smki/log-activity";
 import SmkiSidebar from "@/components/smki-sidebar";
 import { useResponsiveSidebar } from "@/components/use-responsive-sidebar";
 import { supabase } from "@/lib/supabaseClient";
 import { IT_DEPARTMENT_ID } from "@/lib/activity";
+import { useNeonActivityEvents } from "@/lib/mid-data-source";
 import { logoutWithActivity, trackActivity, trackActivityAndWait } from "@/query/activity";
 import SmkiDashboardSkeleton from './skeleton';
 
@@ -323,6 +324,7 @@ function SmkiDashboardInner() {
   const searchParams = useSearchParams();
 
   const [isLoading, setIsLoading] = useState(true);
+  const [dashboardError, setDashboardError] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useResponsiveSidebar();
   const [currentUserFullName, setCurrentUserFullName] = useState("Loading...");
@@ -405,19 +407,46 @@ function SmkiDashboardInner() {
     setTimeout(() => setSuccessMessage(""), 5000);
   };
 
-  const fetchDashboardData = async () => {
-    const { data: regData } = await supabase
-      .from("b2_register")
-      .select("id, employee_id, full_name, email, departement_id, position_id, is_active, created_at")
-      .order("created_at", { ascending: false });
+  const getAuthHeaders = async () => {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
 
-    const mappedHistory: AccountHistoryItem[] = (regData || []).map((item) => ({
-      id: item.id || item.employee_id,
+    return {
+      "Content-Type": "application/json",
+      ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+    };
+  };
+
+  const fetchDashboardData = async () => {
+    const headers = await getAuthHeaders();
+    const res = await fetch("/api/smki/dashboard", {
+      method: "GET",
+      headers,
+      cache: "no-store",
+    });
+
+    if (!res.ok) {
+      throw new Error("Gagal memuat data dari Neon.");
+    }
+
+    const payload = await res.json();
+    type RegisteredRow = { id: string; employee_id: string | null; full_name: string | null; email: string | null; departement_id: string | null; position_id: string | null; is_active: boolean | null; created_at: string };
+    type CandidateRow = { application_id?: string; id?: string; employee_id?: string; employee_code?: string; full_name?: string; email?: string; phone_number?: string; phone?: string; position_title?: string; position?: string; department?: string; departement?: string; departement_id?: string; employment_status?: string };
+    const regData: RegisteredRow[] = Array.isArray(payload.registered)
+      ? payload.registered
+      : [];
+    const accData: CandidateRow[] = Array.isArray(payload.accepted)
+      ? payload.accepted
+      : [];
+
+    const mappedHistory: AccountHistoryItem[] = regData.map((item) => ({
+      id: item.id || item.employee_id || "",
       employeeId: item.employee_id || "EMP-000",
       name: item.full_name || "Karyawan",
       email: item.email || "",
-      department: UUID_DEPARTMENT_MAP[item.departement_id] || "Information Technology",
-      position: UUID_POSITION_MAP[item.position_id] || "Information Technology",
+      department: UUID_DEPARTMENT_MAP[item.departement_id || ""] || "Information Technology",
+      position: UUID_POSITION_MAP[item.position_id || ""] || "Information Technology",
       isActive: item.is_active !== false,
       createdAt: item.created_at,
     }));
@@ -427,9 +456,7 @@ function SmkiDashboardInner() {
     const registeredNames = new Set(mappedHistory.map((e) => e.name.trim().toLowerCase()));
     const registeredCodes = new Set(mappedHistory.map((e) => e.employeeId.trim().toLowerCase()));
 
-    const { data: accData } = await supabase.from("d2_accepted_employees").select("*");
-
-    const mappedAccepted: AcceptedEmployee[] = (accData || [])
+    const mappedAccepted: AcceptedEmployee[] = accData
       .filter((item) => {
         const nameKey = (item.full_name || "").trim().toLowerCase();
         const codeKey = (item.employee_id || item.employee_code || "").trim().toLowerCase();
@@ -440,7 +467,7 @@ function SmkiDashboardInner() {
       .map((item, idx: number) => {
         const rawPos = item.position_title || item.position || "Associate Officer";
         return {
-          id: String(item.id ?? idx),
+          id: String(item.application_id ?? item.id ?? idx),
           employeeCode:
             item.employee_id ||
             item.employee_code ||
@@ -496,8 +523,14 @@ function SmkiDashboardInner() {
         setCurrentUserFullName(userData.full_name.trim().split(" ")[0]);
       }
 
-      if (subView === "dashboard") await fetchDashboardData();
-      setIsLoading(false);
+      try {
+        if (subView === "dashboard") await fetchDashboardData();
+        setDashboardError(false);
+      } catch {
+        setDashboardError(true);
+      } finally {
+        setIsLoading(false);
+      }
     };
 
     checkAccess();
@@ -545,7 +578,10 @@ function SmkiDashboardInner() {
     setIsRefreshing(true);
     try {
       await fetchDashboardData();
+      setDashboardError(false);
       notify("Data karyawan baru dari HRMS berhasil diperbarui.");
+    } catch {
+      setDashboardError(true);
     } finally {
       setIsRefreshing(false);
     }
@@ -639,6 +675,20 @@ function SmkiDashboardInner() {
         return;
       }
 
+      if (useNeonActivityEvents) {
+        const { data: { session } } = await supabase.auth.getSession();
+        const synced = session
+          ? await fetch("/api/smki/accounts/sync", {
+              method: "POST",
+              headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
+              body: JSON.stringify({ id: newAccountId }),
+            }).then((response) => response.ok).catch(() => false)
+          : false;
+        if (!synced) {
+          alert(getUiText("Data tersimpan di Supabase, tetapi belum tersalin ke database Aiven."));
+        }
+      }
+
       await trackActivity(
         "Create",
         `Creating new employee account ${selectedCandidate.fullName} (${trimmedEmail}).`
@@ -654,8 +704,8 @@ function SmkiDashboardInner() {
     }
   };
 
-  if (isLoading) {
-  return <SmkiDashboardSkeleton />;
+  if (isLoading && subView === "dashboard") {
+    return <SmkiDashboardSkeleton />;
   }
 
   const deptColumns = [
@@ -754,24 +804,24 @@ function SmkiDashboardInner() {
             <button
               type="button"
               onClick={() => router.push('/smki/dashboard?tab=profile')}
-              className="flex items-center gap-2 sm:gap-2.5 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-[#1565d8] cursor-pointer"
+              className="group flex items-center gap-2 sm:gap-2.5 rounded-lg px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:outline-[#1565d8] cursor-pointer"
               aria-label="Buka profil pengguna"
             >
               <div
                 style={{ fontFamily: FONT_HEADING }}
-                className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-[#1565d8] text-[13px] font-bold text-white shadow-xs"
+                className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-[#1565d8] text-[13px] font-bold text-white shadow-xs transition-colors group-hover:bg-[#0f52b8]"
               >
                 IT
               </div>
               <div className="hidden sm:flex flex-col text-left leading-tight">
                 <span
                   style={{ fontFamily: FONT_HEADING }}
-                  className="max-w-[180px] truncate text-[13px] font-semibold text-slate-900 leading-tight"
+                  className="max-w-[180px] truncate text-[13px] font-semibold text-slate-900 leading-tight transition-colors group-hover:text-[#1565d8]"
                   title={currentUserFullName}
                 >
                   {currentUserFullName}
                 </span>
-                <span className="text-[11px] font-normal text-slate-400">
+                <span className="text-[11px] font-normal text-slate-400 transition-colors group-hover:text-slate-600">
                   <Text>Information Technology</Text>
                 </span>
               </div>
@@ -835,6 +885,8 @@ function SmkiDashboardInner() {
                 <span><Text>Tarik Data Baru HRMS</Text></span>
               </button>
             </div>
+
+            {dashboardError && <p role="alert" className="text-red-700"><Text>Data belum dapat ditampilkan.</Text></p>}
 
             <div>
               <div className="flex items-center justify-between mb-2.5">

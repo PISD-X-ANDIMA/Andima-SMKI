@@ -130,14 +130,16 @@ function templateSimilarity(embedding: number[], descriptors: number[][]) {
   const scores = descriptors
     .filter((descriptor) => descriptor.length === embedding.length)
     .map((descriptor) => cosineSimilarity(embedding, descriptor))
-    .sort((first, second) => second - first)
-    .slice(0, TEMPLATE_TOP_MATCHES)
-    .sort((first, second) => first - second);
+    .sort((first, second) => second - first);
   if (scores.length === 0) return 0;
-  const middle = Math.floor(scores.length / 2);
-  return scores.length % 2 === 0
-    ? (scores[middle - 1] + scores[middle]) / 2
-    : scores[middle];
+
+  // Match HRMS attendance: use the median of the nearest compatible
+  // enrollment descriptors so one unusually high sample cannot decide alone.
+  const nearest = scores.slice(0, Math.min(TEMPLATE_TOP_MATCHES, scores.length));
+  const middle = Math.floor(nearest.length / 2);
+  return nearest.length % 2 === 0
+    ? (nearest[middle - 1] + nearest[middle]) / 2
+    : nearest[middle];
 }
 
 function validPassword(password: string) {
