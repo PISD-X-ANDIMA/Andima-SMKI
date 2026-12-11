@@ -1,6 +1,6 @@
 'use client';
 
-import { Text, LanguageInput } from '@/components/language';
+import { Text, LanguageInput, useLanguage } from '@/components/language';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabaseClient';
@@ -12,6 +12,7 @@ const PASSWORD_STRONG_REGEX = /^(?=.*[a-zA-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=\[\]{
 
 export default function UpdatePassword2Page() {
   const router = useRouter();
+  const language = useLanguage();
   const greeting = useClientValue(greetingNow, 'Good Evening');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -62,9 +63,13 @@ export default function UpdatePassword2Page() {
         },
         body: JSON.stringify({ newPassword, confirmPassword }),
       });
-      const result = await response.json() as { error?: string };
+      const result = await response.json() as { error?: string; code?: string; remainingMs?: number };
       if (!response.ok) {
-        setErrorMessage(result.error || 'Password could not be updated. Please try again.');
+        if (result.code === 'PROFILE_PASSWORD_MONTHLY_LIMIT' && typeof result.remainingMs === 'number') {
+          setErrorMessage(formatCooldownMessage(result.remainingMs, language));
+        } else {
+          setErrorMessage(result.error || 'Password could not be updated. Please try again.');
+        }
         return;
       }
       setSuccessMessage('Your password has been successfully changed; please use the new password to log in');
@@ -115,6 +120,27 @@ export default function UpdatePassword2Page() {
       </div>
     </main>
   );
+}
+
+function formatCooldownMessage(remainingMs: number, language: string) {
+  const remainingMinutes = Math.max(1, Math.ceil(remainingMs / 60_000));
+  const days = Math.ceil(remainingMinutes / (24 * 60));
+  const hours = Math.floor(remainingMinutes / 60);
+  const minutes = remainingMinutes % 60;
+  const english = language === 'en';
+  let duration: string;
+  if (remainingMinutes >= 24 * 60) {
+    duration = english ? `${days} ${days === 1 ? 'day' : 'days'}` : `${days} hari`;
+  } else if (hours > 0) {
+    duration = english
+      ? `${hours} ${hours === 1 ? 'hour' : 'hours'}${minutes ? ` ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}` : ''}`
+      : `${hours} jam${minutes ? ` ${minutes} menit` : ''}`;
+  } else {
+    duration = english ? `${remainingMinutes} ${remainingMinutes === 1 ? 'minute' : 'minutes'}` : `${remainingMinutes} menit`;
+  }
+  return english
+    ? `Sorry, you have reached the password change limit. You can change your password again in ${duration}.`
+    : `Maaf, Anda telah mencapai batas perubahan kata sandi. Anda dapat mengubah kata sandi dalam waktu ${duration} lagi.`;
 }
 
 function PasswordInput({ id, label, value, onChange, visible, setVisible }: { id: string; label: string; value: string; onChange: (value: string) => void; visible: boolean; setVisible: (value: boolean) => void }) {
