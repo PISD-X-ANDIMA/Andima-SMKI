@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { getClientIp } from '@/lib/get-client-ip';
+import { getNeonDatabase } from '@/lib/neon';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 
 export const runtime = 'nodejs';
@@ -185,18 +186,25 @@ export async function POST(request: Request) {
 
     if (action === 'check-email') return Response.json({ ok: true });
 
+    // Email existence is checked with Supabase Auth only. Defer Aiven/Neon
+    // initialization until an action actually needs PISD-B database records.
+    const database = getNeonDatabase();
+
     if (action === 'check-password') {
       if (typeof body.password !== 'string' || !body.password) {
         return responseError('New password are required.', 400, 'NEW_PASSWORD_REQUIRED');
       }
-      const { data: register, error: registerError } = await admin
-        .from('b2_register')
-        .select('password, auth_user_id')
-        .eq('id', authUser.id)
-        .eq('email', email)
-        .maybeSingle();
-      if (registerError) {
-        console.error('Password reuse check failed.', { code: registerError.code });
+      let register: { password: string | null; auth_user_id: string | null } | undefined;
+      try {
+        const rows = await database.$queryRaw<typeof register[]>`
+          SELECT password, auth_user_id
+          FROM public.b2_register
+          WHERE id = ${authUser.id}::uuid AND lower(email) = ${email}
+          LIMIT 1
+        `;
+        register = rows[0];
+      } catch (registerError) {
+        console.error('Password reuse check failed.', { error: registerError instanceof Error ? registerError.name : 'unknown' });
         return responseError('Password could not be checked. Please try again.', 500, 'PASSWORD_CHECK_FAILED');
       }
       if (!register || (register.auth_user_id && register.auth_user_id !== authUser.id)) {
@@ -220,13 +228,17 @@ export async function POST(request: Request) {
         return responseError('Live face data is invalid. Please scan again.', 400, 'EMBEDDING_INVALID');
       }
 
-      const { data: template, error: templateError } = await admin
-        .from('d3_face_biometric_templates')
-        .select('auth_user_id, embedding_model, descriptors')
-        .eq('auth_user_id', authUser.id)
-        .maybeSingle();
-      if (templateError) {
-        console.error('Password reset template lookup failed.', { code: templateError.code });
+      let template: { auth_user_id: string; embedding_model: string; descriptors: unknown } | undefined;
+      try {
+        const rows = await database.$queryRaw<typeof template[]>`
+          SELECT auth_user_id, embedding_model, descriptors
+          FROM public.d3_face_biometric_templates
+          WHERE auth_user_id = ${authUser.id}::uuid
+          LIMIT 1
+        `;
+        template = rows[0];
+      } catch (templateError) {
+        console.error('Password reset template lookup failed.', { error: templateError instanceof Error ? templateError.name : 'unknown' });
         return responseError('Face template could not be checked. Please try again.', 500, 'TEMPLATE_LOOKUP_FAILED');
       }
       if (!template || template.auth_user_id !== authUser.id) {
@@ -266,16 +278,17 @@ export async function POST(request: Request) {
       return responseError('Face verification expired. Please verify your face again.', 403, 'FACE_VERIFICATION_EXPIRED');
     }
 
-    // Registration creates b2_register.id with the Auth UUID. The existing
-    // trigger_sync_password trigger also uses NEW.id to update auth.users.
-    const { data: register, error: registerLookupError } = await admin
-      .from('b2_register')
-      .select('id, auth_user_id, email, is_active, password')
-      .eq('id', authUser.id)
-      .eq('email', email)
-      .maybeSingle();
-    if (registerLookupError) {
-      console.error('Password reset B2 lookup failed.', { code: registerLookupError.code });
+    let register: { id: string; auth_user_id: string | null; email: string; is_active: boolean | null; password: string | null } | undefined;
+    try {
+      const rows = await database.$queryRaw<typeof register[]>`
+        SELECT id, auth_user_id, email, is_active, password
+        FROM public.b2_register
+        WHERE id = ${authUser.id}::uuid AND lower(email) = ${email}
+        LIMIT 1
+      `;
+      register = rows[0];
+    } catch (registerLookupError) {
+      console.error('Password reset B2 lookup failed.', { error: registerLookupError instanceof Error ? registerLookupError.name : 'unknown' });
       return responseError('Account profile could not be checked. Please try again.', 500, 'REGISTER_LOOKUP_FAILED');
     }
     if (!register || (register.auth_user_id && register.auth_user_id !== authUser.id)) {
@@ -288,15 +301,49 @@ export async function POST(request: Request) {
       return responseError('You used this password recently, Try a different password', 409, 'PASSWORD_REUSED');
     }
 
-    const { data: updatedRegister, error: updateError } = await admin
+    let updatedRegister: { id: string } | undefined;
+    try {
+      const rows = await database.$queryRaw<typeof updatedRegister[]>`
+        UPDATE public.b2_register
+        SET password = ${body.password}
+        WHERE id = ${authUser.id}::uuid AND lower(email) = ${email}
+        RETURNING id
+      `;
+      updatedRegister = rows[0];
+    } catch (updateError) {
+      console.error('Password reset B2 update failed.', { error: updateError instanceof Error ? updateError.name : 'unknown' });
+      return responseError('Password could not be updated. Please try again.', 500, 'PASSWORD_UPDATE_FAILED');
+    }
+    if (!updatedRegister) return responseError('Password could not be updated. Please try again.', 500, 'PASSWORD_UPDATE_FAILED');
+
+    // Supabase b2_register owns the password-sync trigger for auth.users.
+    // Keep the Aiven copy above in sync, then update Supabase so its trigger runs.
+    const { data: updatedSupabaseRegister, error: supabaseUpdateError } = await admin
       .from('b2_register')
       .update({ password: body.password })
       .eq('id', authUser.id)
       .eq('email', email)
       .select('id')
       .maybeSingle();
-    if (updateError || !updatedRegister) {
-      console.error('Password reset B2 update failed.', { code: updateError?.code });
+    if (supabaseUpdateError || !updatedSupabaseRegister) {
+      console.error('Supabase password reset B2 update failed.', { code: supabaseUpdateError?.code });
+      // Best-effort rollback so the Aiven mirror does not stay ahead if the
+      // Supabase update (and its Auth trigger) was rejected.
+      try {
+        const rollbackRows = await database.$queryRaw<{ id: string }[]>`
+          UPDATE public.b2_register
+          SET password = ${register.password}
+          WHERE id = ${authUser.id}::uuid AND lower(email) = ${email}
+          RETURNING id
+        `;
+        if (!rollbackRows[0]) {
+          console.error('Aiven password rollback did not update the account.');
+        }
+      } catch (rollbackError) {
+        console.error('Aiven password rollback failed.', {
+          error: rollbackError instanceof Error ? rollbackError.name : 'unknown',
+        });
+      }
       return responseError('Password could not be updated. Please try again.', 500, 'PASSWORD_UPDATE_FAILED');
     }
 
