@@ -11,7 +11,6 @@ const PASSWORD_STRONG_REGEX = /^(?=.*[a-zA-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=\[\]{
 // template samples and multiple live camera frames.
 const FACE_MATCH_THRESHOLD = 0.50;
 const TEMPLATE_TOP_MATCHES = 3;
-const USERS_PER_PAGE = 1000;
 const RESET_VERIFICATION_TTL_SECONDS = 5 * 60;
 const RATE_WINDOW_MS = 10 * 60 * 1000;
 const rateLimits = new Map<string, { count: number; expiresAt: number }>();
@@ -25,6 +24,13 @@ type RequestBody = {
   embeddings?: unknown;
   verificationToken?: unknown;
 };
+type AivenRegisterIdentity = {
+  id: string;
+  auth_user_id: string | null;
+  email: string;
+  is_active: boolean | null;
+};
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function responseError(error: string, status: number, code?: string) {
   return Response.json({ error, ...(code ? { code } : {}) }, { status });
@@ -95,16 +101,16 @@ function withinRateLimit(request: Request, action: ResetAction) {
   return true;
 }
 
-async function findAuthUserByEmail(email: string) {
-  const admin = getSupabaseAdmin();
-  for (let page = 1; page <= 1000; page += 1) {
-    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: USERS_PER_PAGE });
-    if (error) throw error;
-    const user = data.users.find((candidate) => candidate.email?.trim().toLowerCase() === email);
-    if (user) return user;
-    if (data.users.length < USERS_PER_PAGE) return null;
-  }
-  throw new Error('Auth user search exceeded the pagination safety limit.');
+async function findAivenRegisterByEmail(email: string) {
+  const rows = await getNeonDatabase().$queryRaw<AivenRegisterIdentity[]>`
+    SELECT id::text AS id, auth_user_id::text AS auth_user_id, email, is_active
+    FROM public.b2_register
+    WHERE lower(btrim(email)) = ${email}
+    ORDER BY created_at DESC NULLS LAST
+    LIMIT 2
+  `;
+  if (rows.length > 1) throw new Error('Multiple Aiven B2 accounts matched the email.');
+  return rows[0] ?? null;
 }
 
 function isNumberArray(value: unknown): value is number[] {
@@ -180,14 +186,25 @@ export async function POST(request: Request) {
   if (!EMAIL_REGEX.test(email)) return responseError('Invalid email format (example: name@andima.co.id).', 400);
 
   try {
-    const admin = getSupabaseAdmin();
-    const authUser = await findAuthUserByEmail(email);
-    if (!authUser) return responseError('Email not found', 404, 'EMAIL_NOT_FOUND');
+    let registerIdentity: AivenRegisterIdentity | null;
+    try {
+      registerIdentity = await findAivenRegisterByEmail(email);
+    } catch (lookupError) {
+      console.error('Password reset Aiven B2 email lookup failed.', {
+        error: lookupError instanceof Error ? lookupError.name : 'unknown',
+      });
+      return responseError('Email could not be checked. Please try again.', 503, 'REGISTER_LOOKUP_FAILED');
+    }
+    if (!registerIdentity) return responseError('Email not found', 404, 'EMAIL_NOT_FOUND');
+    if (!registerIdentity.auth_user_id || !UUID_REGEX.test(registerIdentity.auth_user_id)) {
+      return responseError('This account is not linked to a valid Auth user.', 409, 'REGISTER_AUTH_ID_MISSING');
+    }
+    const authUserId = registerIdentity.auth_user_id;
 
     if (action === 'check-email') return Response.json({ ok: true });
 
-    // Email existence is checked with Supabase Auth only. Defer Aiven/Neon
-    // initialization until an action actually needs PISD-B database records.
+    // Email and auth_user_id come from Aiven b2_register. Use that ID for
+    // face-template matching; Supabase remains the password-sync destination.
     const database = getNeonDatabase();
 
     if (action === 'check-password') {
@@ -199,7 +216,8 @@ export async function POST(request: Request) {
         const rows = await database.$queryRaw<typeof register[]>`
           SELECT password, auth_user_id
           FROM public.b2_register
-          WHERE id = ${authUser.id}::uuid AND lower(email) = ${email}
+          WHERE id::text = ${registerIdentity.id} AND auth_user_id::text = ${authUserId}
+            AND lower(btrim(email)) = ${email}
           LIMIT 1
         `;
         register = rows[0];
@@ -207,7 +225,7 @@ export async function POST(request: Request) {
         console.error('Password reuse check failed.', { error: registerError instanceof Error ? registerError.name : 'unknown' });
         return responseError('Password could not be checked. Please try again.', 500, 'PASSWORD_CHECK_FAILED');
       }
-      if (!register || (register.auth_user_id && register.auth_user_id !== authUser.id)) {
+      if (!register || register.auth_user_id !== authUserId) {
         return responseError('No matching PISD-B account was found for this email.', 404, 'REGISTER_NOT_FOUND');
       }
       if (register.password === body.password) {
@@ -233,7 +251,7 @@ export async function POST(request: Request) {
         const rows = await database.$queryRaw<typeof template[]>`
           SELECT auth_user_id, embedding_model, descriptors
           FROM public.d3_face_biometric_templates
-          WHERE auth_user_id = ${authUser.id}::uuid
+          WHERE auth_user_id = ${authUserId}::uuid
           LIMIT 1
         `;
         template = rows[0];
@@ -241,7 +259,7 @@ export async function POST(request: Request) {
         console.error('Password reset template lookup failed.', { error: templateError instanceof Error ? templateError.name : 'unknown' });
         return responseError('Face template could not be checked. Please try again.', 500, 'TEMPLATE_LOOKUP_FAILED');
       }
-      if (!template || template.auth_user_id !== authUser.id) {
+      if (!template || template.auth_user_id !== authUserId) {
         return responseError('Face template is not registered for this email.', 404, 'TEMPLATE_NOT_FOUND');
       }
       if (template.embedding_model !== 'insightface-mobilenet-swish' || !Array.isArray(template.descriptors)) {
@@ -262,7 +280,7 @@ export async function POST(request: Request) {
         return responseError('Your face does not match the email, please rescan or enter the correct email.', 422, 'FACE_MISMATCH');
       }
 
-      return Response.json({ ok: true, verificationToken: signFaceVerificationToken(authUser.id, email) });
+      return Response.json({ ok: true, verificationToken: signFaceVerificationToken(authUserId, email) });
     }
 
     if (typeof body.password !== 'string' || !body.password) {
@@ -274,7 +292,7 @@ export async function POST(request: Request) {
       return responseError('Complete face verification before resetting your password.', 403, 'FACE_VERIFICATION_REQUIRED');
     }
     const faceVerification = verifyFaceVerificationToken(body.verificationToken);
-    if (!faceVerification || faceVerification.authUserId !== authUser.id || faceVerification.email !== email) {
+    if (!faceVerification || faceVerification.authUserId !== authUserId || faceVerification.email !== email) {
       return responseError('Face verification expired. Please verify your face again.', 403, 'FACE_VERIFICATION_EXPIRED');
     }
 
@@ -283,7 +301,8 @@ export async function POST(request: Request) {
       const rows = await database.$queryRaw<typeof register[]>`
         SELECT id, auth_user_id, email, is_active, password
         FROM public.b2_register
-        WHERE id = ${authUser.id}::uuid AND lower(email) = ${email}
+        WHERE id::text = ${registerIdentity.id} AND auth_user_id::text = ${authUserId}
+          AND lower(btrim(email)) = ${email}
         LIMIT 1
       `;
       register = rows[0];
@@ -291,7 +310,7 @@ export async function POST(request: Request) {
       console.error('Password reset B2 lookup failed.', { error: registerLookupError instanceof Error ? registerLookupError.name : 'unknown' });
       return responseError('Account profile could not be checked. Please try again.', 500, 'REGISTER_LOOKUP_FAILED');
     }
-    if (!register || (register.auth_user_id && register.auth_user_id !== authUser.id)) {
+    if (!register || register.auth_user_id !== authUserId) {
       return responseError('No matching PISD-B account was found for this email.', 404, 'REGISTER_NOT_FOUND');
     }
     if (register.is_active === false) {
@@ -306,7 +325,8 @@ export async function POST(request: Request) {
       const rows = await database.$queryRaw<typeof updatedRegister[]>`
         UPDATE public.b2_register
         SET password = ${body.password}
-        WHERE id = ${authUser.id}::uuid AND lower(email) = ${email}
+        WHERE id::text = ${register.id}::text AND auth_user_id::text = ${authUserId}
+          AND lower(btrim(email)) = ${email}
         RETURNING id
       `;
       updatedRegister = rows[0];
@@ -318,13 +338,22 @@ export async function POST(request: Request) {
 
     // Supabase b2_register owns the password-sync trigger for auth.users.
     // Keep the Aiven copy above in sync, then update Supabase so its trigger runs.
-    const { data: updatedSupabaseRegister, error: supabaseUpdateError } = await admin
-      .from('b2_register')
-      .update({ password: body.password })
-      .eq('id', authUser.id)
-      .eq('email', email)
-      .select('id')
-      .maybeSingle();
+    let updatedSupabaseRegister: { id: string } | null = null;
+    let supabaseUpdateError: { code?: string } | null = null;
+    try {
+      const admin = getSupabaseAdmin();
+      const result = await admin
+        .from('b2_register')
+        .update({ password: body.password })
+        .eq('id', authUserId)
+        .eq('email', email)
+        .select('id')
+        .maybeSingle();
+      updatedSupabaseRegister = result.data;
+      supabaseUpdateError = result.error;
+    } catch (error) {
+      supabaseUpdateError = { code: error instanceof Error ? error.name : 'unknown' };
+    }
     if (supabaseUpdateError || !updatedSupabaseRegister) {
       console.error('Supabase password reset B2 update failed.', { code: supabaseUpdateError?.code });
       // Best-effort rollback so the Aiven mirror does not stay ahead if the
@@ -333,7 +362,8 @@ export async function POST(request: Request) {
         const rollbackRows = await database.$queryRaw<{ id: string }[]>`
           UPDATE public.b2_register
           SET password = ${register.password}
-          WHERE id = ${authUser.id}::uuid AND lower(email) = ${email}
+          WHERE id::text = ${register.id}::text AND auth_user_id::text = ${authUserId}
+            AND lower(btrim(email)) = ${email}
           RETURNING id
         `;
         if (!rollbackRows[0]) {

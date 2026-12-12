@@ -107,11 +107,13 @@ export default function UpdatePasswordPage() {
         return;
       }
 
-      window.localStorage.removeItem(RESET_EMAIL_KEY);
-      window.sessionStorage.removeItem(RESET_EMAIL_VERIFIED_KEY);
-      window.sessionStorage.removeItem(RESET_FACE_VERIFICATION_TOKEN_KEY);
       setSuccessMessage('Your password has been successfully changed; please use the new password to log in');
-      successRedirectRef.current = window.setTimeout(() => router.replace('/login'), 3000);
+      successRedirectRef.current = window.setTimeout(() => {
+        window.localStorage.removeItem(RESET_EMAIL_KEY);
+        window.sessionStorage.removeItem(RESET_EMAIL_VERIFIED_KEY);
+        window.sessionStorage.removeItem(RESET_FACE_VERIFICATION_TOKEN_KEY);
+        router.replace('/login');
+      }, 3000);
     } catch {
       setErrorMessage('Password could not be updated. Please try again.');
     } finally {
