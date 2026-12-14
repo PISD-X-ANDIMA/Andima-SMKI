@@ -216,9 +216,9 @@ function LoginContent() {
       trackActivity('Login', 'Berhasil login ke aplikasi.');
       setSuccessMessage(`Login berhasil! Selamat datang, ${profileData.full_name || 'User'}. Mengalihkan...`);
 
-      // Mengarahkan langsung ke landing page modular setelah login berhasil
+      // Mengarahkan ke landing page setelah login berhasil
       window.setTimeout(() => {
-        router.replace('/smki/dashboard');
+        router.replace('/landing-page');
       }, 1200);
 
     } catch (err) {

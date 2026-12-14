@@ -139,6 +139,8 @@ const pairs: [string, string][] = [
   ['Selamat Datang,', 'Welcome,'], ['Masuk Modul', 'Open Module'], ['Halaman Pemilihan Sistem', 'Enterprise Landing Page'],
   ['Pilih modul divisi di bawah ini untuk masuk ke dashboard operasional Anda. Hak akses modul disesuaikan dengan posisi jabatan dan departemen Anda.', 'Choose a division module below to open your operational dashboard. Module access follows your position and department.'],
   ['Anda belum terhubung ke modul manapun. Silakan hubungi Administrator IT.', 'You do not have access to any modules. Please contact the IT administrator.'],
+  ['Manajemen keamanan informasi, audit log aktivitas, dan keaktifan akun sistem.', 'Information security management, activity log audits, and system account status.'],
+  ['Pengelolaan data karyawan, absensi, struktur divisi, dan penggajian.', 'Employee data, attendance, division structure, and payroll management.'],
   ['Kembali', 'Back'], ['Kirim', 'Submit'], ['Verifikasi Wajah', 'Face Verification'],
   ['Asosiet Akuntansi', 'Accounting Associate'], ['Petugas Asosiet', 'Associate Officer'], ['Penagihan', 'Billing'],
   ['Asosiet Kas', 'Cash Associate'], ['Manajer Kas', 'Cash Manager'], ['Manajer SDM', 'HR Manager'],
