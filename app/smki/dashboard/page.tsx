@@ -6,9 +6,8 @@ import { Text, LanguageSwitcher, useUiText, getUiText } from "@/components/langu
 import ProfileContent from "@/components/profile/ProfileContent";
 import LogActivity from "@/app/smki/log-activity";
 import SmkiSidebar from "@/components/smki-sidebar";
-import { useResponsiveSidebar } from "@/components/use-responsive-sidebar";
 import { supabase } from "@/lib/supabaseClient";
-import { canAccessSmki } from "@/lib/loginDestination";
+import { IT_DEPARTMENT_ID } from "@/lib/activity";
 import { useNeonActivityEvents } from "@/lib/mid-data-source";
 import { logoutWithActivity, trackActivity, trackActivityAndWait } from "@/query/activity";
 import SmkiDashboardSkeleton from './skeleton';
@@ -233,8 +232,8 @@ function SmkiPillLanguageSwitcher() {
   };
 
   useEffect(() => {
-    if (!wrapperEl) return;
-    const frame = requestAnimationFrame(syncLanguageFromDom);
+    const timer = window.setTimeout(syncLanguageFromDom, 0);
+    if (!wrapperEl) return () => window.clearTimeout(timer);
 
     const observer = new MutationObserver(() => {
       syncLanguageFromDom();
@@ -247,7 +246,7 @@ function SmkiPillLanguageSwitcher() {
       characterData: true,
     });
 
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); };
+    return () => { window.clearTimeout(timer); observer.disconnect(); };
   }, [wrapperEl]);
 
   const triggerLanguage = (target: "EN" | "ID") => {
@@ -326,7 +325,9 @@ function SmkiDashboardInner() {
   const [isLoading, setIsLoading] = useState(true);
   const [dashboardError, setDashboardError] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [isSidebarOpen, setIsSidebarOpen] = useResponsiveSidebar();
+  const [isSidebarOpen, setIsSidebarOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true
+  );
   const [currentUserFullName, setCurrentUserFullName] = useState("Loading...");
   const [successMessage, setSuccessMessage] = useState("");
   const [signingOut, setSigningOut] = useState(false);
@@ -506,14 +507,14 @@ function SmkiDashboardInner() {
 
       if (error || !userData || userData.is_active === false) {
         alert(getUiText("Akses ditolak. Halaman ini khusus untuk Tim IT / Security Admin."));
-        await supabase.auth.signOut();
         router.push("/login");
         return;
       }
 
-      if (!canAccessSmki(userData.position_id, userData.departement_id)) {
-        await supabase.auth.signOut();
-        router.replace("/login?error=unauthorized");
+      const isITDept = userData.departement_id === IT_DEPARTMENT_ID;
+      const isITPos = userData.position_id === "265c9357-105c-437c-a244-6897122f17c1";
+      if (!isITDept && !isITPos) {
+        router.replace("/landing-page");
         return;
       }
 
@@ -546,7 +547,7 @@ function SmkiDashboardInner() {
       if (getLocalDateString() !== initialDate) {
         clearInterval(interval);
         await logoutWithActivity("Sesi berakhir karena hari berganti.");
-        router.push("/login?reason=day_changed");
+        router.push("/landing-page?reason=day_changed");
       }
     }, 5000);
     return () => clearInterval(interval);
@@ -566,9 +567,9 @@ function SmkiDashboardInner() {
           signal: AbortSignal.timeout(4000),
         }).catch(() => null);
       }
-      await logoutWithActivity("Logout dari dashboard SMKI.");
+      await trackActivityAndWait("Register", "Kembali ke Landing Page dari dashboard SMKI.");
     } finally {
-      router.push("/login");
+      router.push("/landing-page");
     }
   }
 
@@ -802,24 +803,24 @@ function SmkiDashboardInner() {
             <button
               type="button"
               onClick={() => router.push('/smki/dashboard?tab=profile')}
-              className="group flex items-center gap-2 sm:gap-2.5 rounded-lg px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:outline-[#1565d8] cursor-pointer"
+              className="flex items-center gap-2 sm:gap-2.5 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-[#1565d8] cursor-pointer"
               aria-label="Buka profil pengguna"
             >
               <div
                 style={{ fontFamily: FONT_HEADING }}
-                className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-[#1565d8] text-[13px] font-bold text-white shadow-xs transition-colors group-hover:bg-[#0f52b8]"
+                className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-[#1565d8] text-[13px] font-bold text-white shadow-xs"
               >
                 IT
               </div>
               <div className="hidden sm:flex flex-col text-left leading-tight">
                 <span
                   style={{ fontFamily: FONT_HEADING }}
-                  className="max-w-[180px] truncate text-[13px] font-semibold text-slate-900 leading-tight transition-colors group-hover:text-[#1565d8]"
+                  className="max-w-[180px] truncate text-[13px] font-semibold text-slate-900 leading-tight"
                   title={currentUserFullName}
                 >
                   {currentUserFullName}
                 </span>
-                <span className="text-[11px] font-normal text-slate-400 transition-colors group-hover:text-slate-600">
+                <span className="text-[11px] font-normal text-slate-400">
                   <Text>Information Technology</Text>
                 </span>
               </div>
@@ -863,7 +864,10 @@ function SmkiDashboardInner() {
                   style={{ fontFamily: FONT_HEADING }}
                   className="text-[clamp(1.05rem,0.85rem+0.7vh,1.4rem)] font-extrabold text-slate-900 m-0 tracking-tight leading-tight"
                 >
-                  <Text>Dashboard SMKI — Aktivasi Akun Karyawan</Text>
+                  {tr(
+                    "ISMS Dashboard — Employee Account Activation",
+                    "Dasbor SMKI — Aktivasi Akun Karyawan"
+                  )}
                 </h1>
                 <p className="text-xs sm:text-[13px] text-slate-500 mt-1 mb-0">
                   <Text>
@@ -931,7 +935,7 @@ function SmkiDashboardInner() {
                               style={{ fontFamily: FONT_HEADING }}
                               className="text-[13px] font-bold text-slate-900 truncate"
                             >
-                              Departemen {visual.shortCode}
+                              {tr("Department", "Departemen")} {visual.shortCode}
                             </div>
                             <div className="text-[11px] text-slate-500 truncate">
                               <Text dynamic>{deptName}</Text>
@@ -1032,7 +1036,7 @@ function SmkiDashboardInner() {
                   >
                     {historySearch || historyDeptFilter !== "All"
                       ? `${filteredHistory.length} Hasil`
-                      : `${historyAccounts.length} Total Akun`}
+                      : `${historyAccounts.length} ${tr("Total Accounts", "Total Akun")}`}
                   </span>
                 </div>
 

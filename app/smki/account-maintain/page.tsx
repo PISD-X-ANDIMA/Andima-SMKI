@@ -4,12 +4,12 @@ import React, { Suspense, useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Text, LanguageInput, LanguageSwitcher, useUiText, getUiText } from "@/components/language";
 import SmkiSidebar from "@/components/smki-sidebar";
-import HistoryPagination from "@/components/history-pagination";
 import { supabase } from "@/lib/supabaseClient";
-import { canAccessSmki } from "@/lib/loginDestination";
+import { IT_DEPARTMENT_ID } from "@/lib/activity";
 import { useNeonActivityEvents } from "@/lib/mid-data-source";
 import { logoutWithActivity, trackActivity, trackActivityAndWait } from "@/query/activity";
 import AccountMaintainSkeleton from './skeleton';
+
 
 const FONT_HEADING = "'Poppins', sans-serif";
 const FONT_BODY = "'Inter', sans-serif";
@@ -285,25 +285,6 @@ function SmkiPillLanguageSwitcher() {
   );
 }
 
-function EditIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-      style={{
-        width: "18px",
-        height: "18px",
-        display: "block",
-        color: "#475569",
-        fill: "currentColor",
-      }}
-    >
-      <path d="M4.5 16.9V20h3.1L18.7 8.9l-3.1-3.1L4.5 16.9Z" fill="currentColor" />
-      <path d="M14.5 7.7l3.1 3.1" fill="none" stroke="currentColor" strokeWidth="1.5" />
-    </svg>
-  );
-}
-
 function DisableIcon({ active }: { active: boolean }) {
   return (
     <svg
@@ -410,32 +391,9 @@ function AccountMaintainInner() {
   const [searchQuery, setSearchQuery] = useState("");
   const [requestedPageNum, setCurrentPageNum] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState<number>(10);
-
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
-  const [, setOpenEditDropdown] = useState<
-    "employmentStatus" | "department" | "position" | null
-  >(null);
-  const editDropdownsRef = useRef<HTMLDivElement>(null);
-
-  const [editForm, setEditForm] = useState<{
-    name: string;
-    email: string;
-    phone: string;
-    department: string;
-    position: string;
-    employmentStatus: "Probation" | "Permanent";
-    newPassword?: string;
-  }>({
-    name: "",
-    email: "",
-    phone: "",
-    department: DEPARTMENT_OPTIONS[0],
-    position: POSITION_OPTIONS[0],
-    employmentStatus: "Permanent",
-    newPassword: "",
-  });
-
+  const [pageInput, setPageInput] = useState("");
+  const [isPerPageOpen, setIsPerPageOpen] = useState(false);
+  const perPageDropdownRef = useRef<HTMLDivElement>(null);
   const [statusConfirmEmployee, setStatusConfirmEmployee] = useState<Employee | null>(null);
   const [deleteConfirmEmployee, setDeleteConfirmEmployee] = useState<Employee | null>(null);
 
@@ -450,9 +408,10 @@ function AccountMaintainInner() {
       if (filterDropdownsRef.current && !filterDropdownsRef.current.contains(target)) {
         setOpenFilterDropdown(null);
       }
-      if (editDropdownsRef.current && !editDropdownsRef.current.contains(target)) {
-        setOpenEditDropdown(null);
+      if (perPageDropdownRef.current && !perPageDropdownRef.current.contains(target)) {
+        setIsPerPageOpen(false);
       }
+
     }
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
@@ -525,15 +484,15 @@ function AccountMaintainInner() {
         .maybeSingle();
 
       if (error || !userData || userData.is_active === false) {
-        await supabase.auth.signOut();
         alert(getUiText("Akses ditolak. Halaman ini khusus untuk Tim IT / Security Admin."));
         router.push("/login");
         return;
       }
 
-      if (!canAccessSmki(userData.position_id, userData.departement_id)) {
-        await supabase.auth.signOut();
-        router.replace("/login?error=unauthorized");
+      const isITDepartment = userData.departement_id === IT_DEPARTMENT_ID;
+      const isITPosition = userData.position_id === "265c9357-105c-437c-a244-6897122f17c1";
+      if (!isITDepartment && !isITPosition) {
+        router.replace("/landing-page");
         return;
       }
 
@@ -560,7 +519,7 @@ function AccountMaintainInner() {
       if (getLocalDateString() !== initialDate) {
         clearInterval(interval);
         await logoutWithActivity("Sesi berakhir karena hari berganti.");
-        router.push("/login?reason=day_changed");
+        router.push("/landing-page?reason=day_changed");
       }
     }, 5000);
     return () => clearInterval(interval);
@@ -582,9 +541,9 @@ function AccountMaintainInner() {
           signal: AbortSignal.timeout(4000),
         }).catch(() => null);
       }
-      await logoutWithActivity("Logout dari Account Maintain.");
+      await trackActivityAndWait("Register", "Kembali ke Landing Page dari Account Maintain.");
     } finally {
-      router.push("/login");
+      router.push("/landing-page");
     }
   }
 
@@ -763,109 +722,6 @@ function AccountMaintainInner() {
     }
   };
 
-  const handleOpenEdit = (emp: Employee) => {
-    setEditingEmployee(emp);
-    setOpenEditDropdown(null);
-    setEditForm({
-      name: emp.name,
-      email: emp.email,
-      phone: emp.phone,
-      department: emp.department,
-      position: emp.position,
-      employmentStatus: emp.employmentStatus,
-      newPassword: "",
-    });
-    setFieldErrors({});
-  };
-
-  const handleSaveEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingEmployee) return;
-
-    const errors: Record<string, string> = {};
-    if (!editForm.name?.trim()) {
-      errors.name = "Full Name is required.";
-    } else if (editForm.name.length > 50) {
-      errors.name = "Full name cannot exceed 50 characters.";
-    }
-
-    if (!editForm.email?.trim()) {
-      errors.email = "Email address is required.";
-    } else if (editForm.email.length > 30) {
-      errors.email = "Email Address must not exceed 30 characters.";
-    } else if (!/^[^\s@]+@andima\.co\.id$/.test(editForm.email.trim())) {
-      errors.email = "Email must use the @andima.co.id domain.";
-    }
-
-    if (editForm.newPassword && editForm.newPassword.trim() !== "") {
-      const newPass = editForm.newPassword.trim();
-      const passwordRegex =
-        /^(?=.*[a-zA-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]).+$/;
-      if (newPass.length < 8) {
-        errors.newPassword = "The password must be at least 8 characters long.";
-      } else if (newPass.length > 15) {
-        errors.newPassword = "Password cannot exceed 15 characters.";
-      } else if (!passwordRegex.test(newPass)) {
-        errors.newPassword =
-          "The password must contain letters, numbers, and special characters.";
-      }
-    }
-
-    if (!editForm.phone?.trim()) {
-      errors.phone = "Phone number is required.";
-    } else if (!/^\d*$/.test(editForm.phone.trim())) {
-      errors.phone = "Phone Number must contain numbers only.";
-    } else if (editForm.phone.trim().length < 10 || editForm.phone.trim().length > 12) {
-      errors.phone = "Phone Number must be between 10 and 12 digits.";
-    }
-
-    if (!editForm.department) errors.department = "Please select a department.";
-    if (!editForm.position) errors.position = "Please select a position.";
-
-    if (Object.keys(errors).length > 0) {
-      setFieldErrors(errors);
-      return;
-    }
-
-    try {
-      const updateData: Record<string, string> = {
-        full_name: editForm.name.trim(),
-        email: editForm.email.trim(),
-        phone: editForm.phone.trim(),
-        departement_id: DEPARTMENT_UUID_MAP[editForm.department],
-        position_id: POSITION_UUID_MAP[editForm.position],
-        employment_status: editForm.employmentStatus,
-      };
-      if (editForm.newPassword && editForm.newPassword.trim() !== "") {
-        updateData.password = editForm.newPassword.trim();
-      }
-
-      const { data, error } = await supabase
-        .from("b2_register")
-        .update(updateData)
-        .eq("id", editingEmployee.id)
-        .select("id");
-
-      if (error || !data?.length) {
-        setFieldErrors({
-          general: error?.message || "Data tidak ditemukan di Supabase.",
-        });
-        return;
-      }
-      await syncAccountToAiven(editingEmployee.id);
-
-      trackActivity(
-        "Update",
-        `Mengubah data akun ${editForm.name.trim()} (${editForm.email.trim()}).`
-      );
-      await fetchEmployees();
-      setEditingEmployee(null);
-      notifySuccess(`Account ${editForm.name.trim()} has been successfully updated.`);
-    } catch {
-      setFieldErrors({ general: "Terjadi kesalahan sistem saat menyimpan data." });
-    }
-  };
-
   if (isLoading) {
   return <AccountMaintainSkeleton />;
   }
@@ -954,24 +810,24 @@ function AccountMaintainInner() {
             <button
               type="button"
               onClick={() => router.push("/smki/dashboard?tab=profile")}
-              className="group flex items-center gap-2 sm:gap-2.5 rounded-lg px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:outline-[#1565d8] cursor-pointer"
+              className="flex items-center gap-2 sm:gap-2.5 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-[#1565d8] cursor-pointer"
               aria-label="Buka profil pengguna"
             >
               <div
                 style={{ fontFamily: FONT_HEADING }}
-                className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-[#1565d8] text-[13px] font-bold text-white shadow-xs transition-colors group-hover:bg-[#0f52b8]"
+                className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-[#1565d8] text-[13px] font-bold text-white shadow-xs"
               >
                 IT
               </div>
               <div className="hidden sm:flex flex-col text-left leading-tight">
                 <span
                   style={{ fontFamily: FONT_HEADING }}
-                  className="max-w-[180px] truncate text-[13px] font-semibold text-slate-900 leading-tight transition-colors group-hover:text-[#1565d8]"
+                  className="max-w-[180px] truncate text-[13px] font-semibold text-slate-900 leading-tight"
                   title={currentUserFullName}
                 >
                   {currentUserFullName}
                 </span>
-                <span className="text-[11px] font-normal text-slate-400 transition-colors group-hover:text-slate-600">
+                <span className="text-[11px] font-normal text-slate-400">
                   <Text>Information Technology</Text>
                 </span>
               </div>
@@ -1155,9 +1011,9 @@ function AccountMaintainInner() {
             </div>
           </div>
 
-            <div className="w-full rounded-[6px] border border-slate-200 bg-white">
+            <div className="w-full rounded-xl border border-slate-200 bg-white shadow-2xs">
               {/* AREA SCROLL HORIZONTAL KHUSUS ISI TABEL */}
-              <div className="w-full overflow-x-auto rounded-t-[6px]">
+              <div className="w-full overflow-x-auto rounded-t-xl">
                 <div className="min-w-[880px]">
                   <div
                     style={{
@@ -1247,17 +1103,9 @@ function AccountMaintainInner() {
                         <div className="flex items-center justify-center gap-3 shrink-0">
                           <button
                             type="button"
-                            onClick={() => handleOpenEdit(employee)}
-                            style={{ border: 0, background: "transparent", cursor: "pointer", padding: 0 }}
-                            title={t("Edit")}
-                          >
-                            <EditIcon />
-                          </button>
-                          <button
-                            type="button"
                             onClick={() => handleOpenStatusConfirm(employee)}
                             style={{ border: 0, background: "transparent", cursor: "pointer", padding: 0 }}
-                            title={employee.isActive ? t("Deactivate") : t("Activate")}
+                            title={employee.isActive ? t("Deactivate Account") : t("Activate Account")}
                           >
                             <DisableIcon active={employee.isActive} />
                           </button>
@@ -1279,193 +1127,240 @@ function AccountMaintainInner() {
                   )}
                 </div>
               </div>
-            </div>
 
-            {/* FOOTER PAGINATION DI LUAR KOTAK TABEL */}
-            <div className="mt-3 px-1">
-              <HistoryPagination
-                total={filteredEmployees.length}
-                page={currentPageNum}
-                perPage={effectiveItemsPerPage}
-                perPageOptions={PER_PAGE_OPTIONS}
-                itemLabel="employees"
-                onPageChange={(newPage) => setCurrentPageNum(newPage)}
-                onPerPageChange={(newPerPage) => {
-                  setItemsPerPage(newPerPage);
-                  setCurrentPageNum(1);
-                }}
-              />
+              {/* FOOTER PAGINATION MENYATU DI DALAM KOTAK TABEL */}
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-b-xl border-t border-slate-200 bg-white px-4 py-3">
+                <div className="flex flex-wrap items-center gap-3 text-[12px] text-slate-500">
+                  <div>
+                    <Text>Showing</Text>{" "}
+                    <span className="font-bold text-slate-800">
+                      {filteredEmployees.length === 0 ? 0 : indexOfFirstItem + 1}–
+                      {Math.min(indexOfLastItem, filteredEmployees.length)}
+                    </span>{" "}
+                    <Text>of</Text> {filteredEmployees.length}{" "}
+                    <Text>employees</Text>
+                  </div>
+
+                  <span className="h-4 w-px bg-slate-200" aria-hidden="true" />
+
+                  <div ref={perPageDropdownRef} className="relative flex items-center gap-2">
+                    <span className="text-slate-500">
+                      <Text>per page</Text>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsPerPageOpen((prev) => !prev)}
+                      aria-expanded={isPerPageOpen}
+                      className="inline-flex h-8 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-[12px] font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-50 cursor-pointer"
+                    >
+                      <span>{itemsPerPage}</span>
+                      <svg
+                        viewBox="0 0 24 24"
+                        className={`size-3.5 text-slate-400 transition-transform duration-200 ${
+                          isPerPageOpen ? "rotate-180" : "rotate-0"
+                        }`}
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M6 9l6 6 6-6" />
+                      </svg>
+                    </button>
+
+                    {isPerPageOpen && (
+                      <div
+                        role="listbox"
+                        className="absolute bottom-full left-1/2 z-40 mb-2 w-[124px] -translate-x-1/2 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-xl"
+                      >
+                        {PER_PAGE_OPTIONS.map((option) => {
+                          const isSelected = itemsPerPage === option;
+                          return (
+                            <button
+                              key={option}
+                              type="button"
+                              role="option"
+                              aria-selected={isSelected}
+                              onClick={() => {
+                                setItemsPerPage(option);
+                                setCurrentPageNum(1);
+                                setPageInput("");
+                                setIsPerPageOpen(false);
+                              }}
+                              className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[13px] transition-colors cursor-pointer ${
+                                isSelected
+                                  ? "bg-[#eff6ff] font-semibold text-[#1565d8]"
+                                  : "font-medium text-slate-700 hover:bg-slate-50"
+                              }`}
+                            >
+                              <span>{option}</span>
+                              {isSelected && (
+                                <svg
+                                  viewBox="0 0 24 24"
+                                  className="size-4 text-[#1565d8]"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth={2.4}
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                >
+                                  <polyline points="20 6 9 17 4 12" />
+                                </svg>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Kanan: Pill Pagination dengan Input Ketik Nomor Halaman di Tengah */}
+                <div className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-1 shadow-2xs">
+                  {/* Prev */}
+                  <button
+                    type="button"
+                    disabled={currentPageNum <= 1}
+                    onClick={() => {
+                      setCurrentPageNum((p) => Math.max(1, p - 1));
+                      setPageInput("");
+                    }}
+                    aria-label={t("Previous page")}
+                    className="flex size-7 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M15 18l-6-6 6-6" />
+                    </svg>
+                  </button>
+
+                  {totalPages <= 6 ? (
+                    Array.from({ length: totalPages }, (_, idx) => idx + 1).map((page) => {
+                      const isActive = page === currentPageNum;
+                      return (
+                        <button
+                          key={page}
+                          type="button"
+                          onClick={() => {
+                            setCurrentPageNum(page);
+                            setPageInput("");
+                          }}
+                          className={`flex size-7 items-center justify-center rounded-full text-[12px] font-semibold transition-colors cursor-pointer ${
+                            isActive
+                              ? "bg-[#1565d8] text-white shadow-2xs"
+                              : "text-slate-700 hover:bg-slate-100"
+                          }`}
+                        >
+                          {page}
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <>
+                      {/* Halaman awal (1..4) */}
+                      {[1, 2, 3, 4].map((page) => {
+                        const isActive = page === currentPageNum;
+                        return (
+                          <button
+                            key={page}
+                            type="button"
+                            onClick={() => {
+                              setCurrentPageNum(page);
+                              setPageInput("");
+                            }}
+                            className={`flex size-7 items-center justify-center rounded-full text-[12px] font-semibold transition-colors cursor-pointer ${
+                              isActive
+                                ? "bg-[#1565d8] text-white shadow-2xs"
+                                : "text-slate-700 hover:bg-slate-100"
+                            }`}
+                          >
+                            {page}
+                          </button>
+                        );
+                      })}
+
+                      {/* Input tengah ketik halaman (1-totalPages) */}
+                      <div className="relative group mx-0.5">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={pageInput}
+                          placeholder={
+                            currentPageNum > 4 && currentPageNum < totalPages
+                              ? String(currentPageNum)
+                              : `1–${totalPages}`
+                          }
+                          aria-label={`${t("Type a page number")} (1–${totalPages})`}
+                          onChange={(e) => {
+                            const digitsOnly = e.target.value.replace(/\D/g, "");
+                            setPageInput(digitsOnly);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              const parsed = Number(pageInput);
+                              if (parsed >= 1 && parsed <= totalPages) {
+                                setCurrentPageNum(parsed);
+                              }
+                              setPageInput("");
+                            }
+                          }}
+                          onBlur={() => {
+                            const parsed = Number(pageInput);
+                            if (parsed >= 1 && parsed <= totalPages) {
+                              setCurrentPageNum(parsed);
+                            }
+                            setPageInput("");
+                          }}
+                          className={`h-7 w-[58px] rounded-md border px-1.5 text-center text-[11px] font-semibold outline-none transition-all ${
+                            currentPageNum > 4 && currentPageNum < totalPages
+                              ? "border-[#1565d8] bg-blue-50/60 text-[#1565d8] placeholder-[#1565d8]"
+                              : "border-slate-300 bg-white text-slate-700 placeholder-slate-400 focus:border-[#1565d8]"
+                          }`}
+                        />
+                        {/* Tooltip hitam saat hover/focus */}
+                        <div className="pointer-events-none absolute bottom-full left-1/2 z-40 mb-2 -translate-x-1/2 whitespace-nowrap rounded-lg bg-[#1e293b] px-2.5 py-1 text-[11px] font-semibold text-white opacity-0 shadow-md transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                          {t("Type a page number")} (1–{totalPages})
+                        </div>
+                      </div>
+
+                      {/* Halaman terakhir */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCurrentPageNum(totalPages);
+                          setPageInput("");
+                        }}
+                        className={`flex h-7 min-w-[28px] px-1.5 items-center justify-center rounded-full text-[12px] font-semibold transition-colors cursor-pointer ${
+                          currentPageNum === totalPages
+                            ? "bg-[#1565d8] text-white shadow-2xs"
+                            : "text-slate-700 hover:bg-slate-100"
+                        }`}
+                      >
+                        {totalPages}
+                      </button>
+                    </>
+                  )}
+
+                  {/* Next */}
+                  <button
+                    type="button"
+                    disabled={currentPageNum >= totalPages}
+                    onClick={() => {
+                      setCurrentPageNum((p) => Math.min(totalPages, p + 1));
+                      setPageInput("");
+                    }}
+                    aria-label={t("Next page")}
+                    className="flex size-7 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M9 18l6-6-6-6" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
             </div>
             </div>
         </section>
-
-      {/* MODAL EDIT */}
-      {editingEmployee && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-5">
-          <div className="w-full max-w-[520px] max-h-[90vh] overflow-y-auto bg-white rounded-2xl p-7 shadow-xl">
-            <div className="flex justify-between items-center mb-5">
-              <h3
-                style={{ fontFamily: FONT_HEADING }}
-                className="m-0 text-lg font-bold text-slate-900"
-              >
-                <Text>Edit Account (</Text>
-                {editingEmployee.employeeId})
-              </h3>
-              <button
-                type="button"
-                onClick={() => setEditingEmployee(null)}
-                className="border-0 bg-transparent text-xl cursor-pointer text-slate-500"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveEdit} className="flex flex-col gap-3.5">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600 uppercase mb-1">
-                  <Text>Full Name</Text>
-                </label>
-                <LanguageInput
-                  type="text"
-                  value={editForm.name}
-                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                  className="w-full p-2.5 rounded-lg border border-slate-300 text-[13px]"
-                />
-                {fieldErrors.name && (
-                  <span className="text-red-500 text-[11px] font-semibold mt-1 block">
-                    {fieldErrors.name}
-                  </span>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600 uppercase mb-1">
-                  <Text>Email Address</Text>
-                </label>
-                <LanguageInput
-                  type="text"
-                  value={editForm.email}
-                  onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
-                  className="w-full p-2.5 rounded-lg border border-slate-300 text-[13px]"
-                />
-                {fieldErrors.email && (
-                  <span className="text-red-500 text-[11px] font-semibold mt-1 block">
-                    {fieldErrors.email}
-                  </span>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600 uppercase mb-1">
-                  <Text>Phone Number</Text>
-                </label>
-                <LanguageInput
-                  type="text"
-                  value={editForm.phone}
-                  onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
-                  className="w-full p-2.5 rounded-lg border border-slate-300 text-[13px]"
-                />
-                {fieldErrors.phone && (
-                  <span className="text-red-500 text-[11px] font-semibold mt-1 block">
-                    {fieldErrors.phone}
-                  </span>
-                )}
-              </div>
-
-              <div ref={editDropdownsRef} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 uppercase mb-1">
-                    <Text>Department</Text>
-                  </label>
-                  <select
-                    value={editForm.department}
-                    onChange={(e) => {
-                      const dept = e.target.value;
-                      const posValid = isValidPositionForDepartment(editForm.position, dept);
-                      setEditForm({
-                        ...editForm,
-                        department: dept,
-                        position: posValid ? editForm.position : "",
-                      });
-                    }}
-                    className="w-full p-2.5 rounded-lg border border-slate-300 text-[13px]"
-                  >
-                    {DEPARTMENT_OPTIONS.map((d) => (
-                      <option key={d} value={d}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 uppercase mb-1">
-                    <Text>Position</Text>
-                  </label>
-                  <select
-                    value={editForm.position}
-                    onChange={(e) =>
-                      setEditForm({ ...editForm, position: e.target.value })
-                    }
-                    className="w-full p-2.5 rounded-lg border border-slate-300 text-[13px]"
-                  >
-                    <option value="">Select Position</option>
-                    {POSITION_OPTIONS.filter((pos) =>
-                      isValidPositionForDepartment(pos, editForm.department)
-                    ).map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600 uppercase mb-1">
-                  <Text>Reset Password (Optional)</Text>
-                </label>
-                <LanguageInput
-                  type="password"
-                  value={editForm.newPassword || ""}
-                  onChange={(e) =>
-                    setEditForm({ ...editForm, newPassword: e.target.value })
-                  }
-                  className="w-full p-2.5 rounded-lg border border-slate-300 text-[13px]"
-                />
-                {fieldErrors.newPassword && (
-                  <span className="text-red-500 text-[11px] font-semibold mt-1 block">
-                    {fieldErrors.newPassword}
-                  </span>
-                )}
-              </div>
-
-              {fieldErrors.general && (
-                <div className="p-2.5 rounded-lg border border-red-300 bg-red-50 text-red-600 text-xs font-semibold">
-                  {fieldErrors.general}
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-3 mt-3">
-                <button
-                  type="button"
-                  onClick={() => setEditingEmployee(null)}
-                  className="py-3 rounded-xl bg-slate-800 text-white text-sm font-semibold cursor-pointer"
-                >
-                  <Text>Cancel</Text>
-                </button>
-                <button
-                  type="submit"
-                  className="py-3 rounded-xl bg-[#3B6FF5] text-white text-sm font-semibold cursor-pointer"
-                >
-                  <Text>Edit User</Text>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
       {/* MODAL KONFIRMASI STATUS */}
       {statusConfirmEmployee && (
         <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
@@ -1474,9 +1369,11 @@ function AccountMaintainInner() {
               style={{ fontFamily: FONT_HEADING }}
               className="text-lg font-bold text-slate-900 mb-2"
             >
-              {statusConfirmEmployee.isActive
-                ? "Confirm To Deactivate?"
-                : "Confirm To Activate?"}
+              {statusConfirmEmployee.isActive ? (
+                <Text>Confirm To Deactivate?</Text>
+              ) : (
+                <Text>Confirm To Activate?</Text>
+              )}
             </h3>
             <p className="text-xs text-slate-500 mb-6">
               <b>{statusConfirmEmployee.name}</b> ({statusConfirmEmployee.employeeId})
