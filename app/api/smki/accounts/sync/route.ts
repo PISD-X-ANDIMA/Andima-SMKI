@@ -19,7 +19,9 @@ class SupabaseDeleteError extends Error {
   }
 }
 
-async function authorize(request: Request) {
+// allowSelf: akun boleh menyalin datanya sendiri (dipakai halaman register). Data tetap
+// dibaca dari Supabase dengan hak akses akun itu, jadi isinya tidak bisa dipalsukan.
+async function authorize(request: Request, { allowSelf = false } = {}) {
   if (!useNeonActivityEvents) return { status: 404 } as const;
   const token = request.headers.get('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1];
   if (!token) return { status: 401 } as const;
@@ -30,10 +32,14 @@ async function authorize(request: Request) {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { headers: { Authorization: `Bearer ${token}` } },
   });
-  const status = await checkReportAccess(client, token, 'SMKI');
-  if (status !== 200) return { status } as const;
   const body = await request.json().catch(() => null) as { id?: unknown } | null;
   const id = typeof body?.id === 'string' && uuidPattern.test(body.id) ? body.id : null;
+  if (allowSelf && id) {
+    const { data: { user } } = await client.auth.getUser(token);
+    if (user?.id === id) return { client, id };
+  }
+  const status = await checkReportAccess(client, token, 'SMKI');
+  if (status !== 200) return { status } as const;
   if (!id) return { status: 400 } as const;
   return { client, id };
 }
@@ -55,7 +61,7 @@ function databaseErrorCode(error: unknown) {
 // Menyalin satu akun dari Supabase ke Aiven setelah buat, ubah, atau aktif/nonaktif berhasil.
 export async function POST(request: Request) {
   try {
-    const access = await authorize(request);
+    const access = await authorize(request, { allowSelf: true });
     if ('status' in access) return new Response(null, { status: access.status, headers });
     const { data, error } = await access.client
       .from('b2_register')

@@ -1,8 +1,7 @@
 import 'server-only';
 import { createNeonAuth } from '@neon/auth/next/server';
-import { getLoginDestination } from '@/lib/loginDestination';
+import { canAccessSmki, getLoginDestination } from '@/lib/loginDestination';
 import { readNeon } from '@/lib/neon';
-import { IT_DEPARTMENT_ID } from '@/lib/activity';
 
 export function getNeonAuthPreview() {
   if (process.env.NEON_AUTH_PREVIEW !== '1') return null;
@@ -72,7 +71,7 @@ export async function getLinkedNeonProfile(user: { id: string; email: string; em
     position: profile.position,
     department: profile.department,
     system: destination === '/smki/dashboard' ? 'SMKI' : destination === '/dashboard' ? 'MID' : null,
-    canAccessSmki: destination === '/smki/dashboard' || profile.departement_id === IT_DEPARTMENT_ID,
+    canAccessSmki: canAccessSmki(profile.position_id, profile.departement_id),
     canRegister: destination === '/smki/dashboard' && profile.auth_role?.split(',').includes('admin') === true,
   } as const;
 }

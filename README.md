@@ -177,7 +177,7 @@ SQL yang tersedia:
 | `supabase/migrations/202610130001_activity_logging.sql` | Supabase | Perubahan tabel log aktivitas. |
 | `supabase/manual/*.sql` | Supabase | Skrip izin hapus akun dan akses Account Maintain. |
 | `supabase/sql/close-stale-login-logs.sql` | Supabase | Menutup sesi login yang sudah tidak aktif (versi lama). |
-| `neon/sql/close-stale-login-logs.sql` | Aiven | Jadwal `pg_cron` setiap menit yang mengisi jam logout untuk sesi yang tidak aktif lebih dari 1 menit. |
+| `aiven/sql/close-stale-login-logs.sql` | Aiven | Jadwal `pg_cron` setiap menit yang mengisi jam logout untuk sesi yang tidak aktif lebih dari 1 menit. |
 
 Skrip-skrip ini **tidak dijalankan otomatis** oleh aplikasi. Sebelum menjalankan:
 
@@ -233,7 +233,7 @@ lib/                        Autentikasi, koneksi database (lib/neon.ts), dan hel
 query/                      Query pencatatan aktivitas
 prisma/                     Konfigurasi Prisma Client
 supabase/                   SQL untuk Supabase
-neon/sql/                   SQL untuk Aiven
+aiven/sql/                  SQL untuk Aiven
 tests/unit/                 Tes dengan data tiruan
 tests/integration/          Tes dengan PostgreSQL lokal
 ```

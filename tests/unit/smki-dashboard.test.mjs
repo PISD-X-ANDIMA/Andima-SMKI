@@ -19,11 +19,15 @@ function visit(node) {
   ts.forEachChild(node, visit);
 }
 visit(ast);
+const access = {};
+runInNewContext(ts.transpileModule(readFileSync(new URL('../../lib/loginDestination.ts', import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: access, require: () => ({ IT_DEPARTMENT_ID: 'it' }) });
 for (const subView of ['dashboard', 'log-activity', 'profile']) {
   test(`${subView} only waits for data that belongs to that view`, async () => {
     let dashboardReads = 0, loading = true;
     const context = {
-      subView, IT_DEPARTMENT_ID: 'it', router: { push() { assert.fail('Unexpected redirect'); }, replace() { assert.fail('Unexpected redirect'); } },
+      subView, canAccessSmki: access.canAccessSmki, router: { push() { assert.fail('Unexpected redirect'); }, replace() { assert.fail('Unexpected redirect'); } },
       supabase: {
         auth: { getSession: async () => ({ data: { session: { user: { id: 'it-user' } } } }) },
         from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { departement_id: 'it', full_name: 'IT User', is_active: true }, error: null }) }) }) }),
@@ -56,7 +60,7 @@ for (const tab of [null, 'log-activity', 'log-login', 'profile']) {
       '@/components/smki-sidebar': { default: ({ activeMenu }) => React.createElement('nav', { 'data-menu': activeMenu }) },
       '@/components/use-responsive-sidebar': { useResponsiveSidebar: () => [false, () => {}] },
       '@/lib/supabaseClient': { supabase: {} },
-      '@/lib/activity': { IT_DEPARTMENT_ID: 'test-it' },
+      '@/lib/loginDestination': { canAccessSmki: () => true },
       '@/lib/mid-data-source': { useNeonActivityEvents: false },
       '@/query/activity': {},
       './skeleton': { default: () => React.createElement('div', null, 'LOADING_CONTENT') },

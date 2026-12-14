@@ -5,7 +5,7 @@ import React, { useState, useEffect, FormEvent, ChangeEvent, Suspense } from 're
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabaseClient';
-import { getLoginDestination } from '@/lib/loginDestination';
+import { canAccessSmki } from '@/lib/loginDestination';
 import { recordLogin } from '@/query/tracklog';
 import { trackActivity } from '@/query/activity';
 
@@ -197,8 +197,7 @@ function LoginContent() {
         return;
       }
 
-      const targetRoute = getLoginDestination(profileData.position_id);
-      if (targetRoute !== '/smki/dashboard' && profileData.departement_id !== '8113ab6f-d5cc-4c94-bbf6-e08047931fab') {
+      if (!canAccessSmki(profileData.position_id, profileData.departement_id)) {
         await supabase.auth.signOut();
         setErrorMessage('Akun ini tidak memiliki akses ke SMKI.');
         return;

@@ -1,7 +1,6 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { IT_DEPARTMENT_ID } from '@/lib/activity';
-import { getLoginDestination } from '@/lib/loginDestination';
+import { canAccessSmki, getLoginDestination } from '@/lib/loginDestination';
 
 export async function checkReportAccess(client: SupabaseClient, token: string, system: 'MID' | 'SMKI') {
   const { data: { user }, error } = await client.auth.getUser(token);
@@ -15,9 +14,8 @@ export async function checkReportAccess(client: SupabaseClient, token: string, s
   if (profileError) return 503;
   if (!profile || profile.is_active === false) return 403;
 
-  const destination = getLoginDestination(profile.position_id);
   const allowed = system === 'MID'
-    ? destination === '/dashboard'
-    : destination === '/smki/dashboard' || profile.departement_id === IT_DEPARTMENT_ID;
+    ? getLoginDestination(profile.position_id) === '/dashboard'
+    : canAccessSmki(profile.position_id, profile.departement_id);
   return allowed ? 200 : 403;
 }

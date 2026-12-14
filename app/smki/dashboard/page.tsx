@@ -8,7 +8,7 @@ import LogActivity from "@/app/smki/log-activity";
 import SmkiSidebar from "@/components/smki-sidebar";
 import { useResponsiveSidebar } from "@/components/use-responsive-sidebar";
 import { supabase } from "@/lib/supabaseClient";
-import { IT_DEPARTMENT_ID } from "@/lib/activity";
+import { canAccessSmki } from "@/lib/loginDestination";
 import { useNeonActivityEvents } from "@/lib/mid-data-source";
 import { logoutWithActivity, trackActivity, trackActivityAndWait } from "@/query/activity";
 import SmkiDashboardSkeleton from './skeleton';
@@ -511,9 +511,7 @@ function SmkiDashboardInner() {
         return;
       }
 
-      const isITDept = userData.departement_id === IT_DEPARTMENT_ID;
-      const isITPos = userData.position_id === "265c9357-105c-437c-a244-6897122f17c1";
-      if (!isITDept && !isITPos) {
+      if (!canAccessSmki(userData.position_id, userData.departement_id)) {
         await supabase.auth.signOut();
         router.replace("/login?error=unauthorized");
         return;

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabaseClient';
 import { trackActivity } from '@/query/activity';
+import { useNeonActivityEvents } from '@/lib/mid-data-source';
 import { greetingNow, useClientValue } from '@/lib/client-state';
 
 interface FieldErrors {
@@ -267,6 +268,18 @@ export default function RegisterPage() {
 
         if (dbError) {
           throw new Error('Gagal menyimpan ke b2_register: ' + dbError.message);
+        }
+
+        if (useNeonActivityEvents) {
+          // Salin akun baru ke Aiven sebelum mencatat aktivitas, karena dashboard SMKI membaca dari Aiven.
+          const synced = authData.session
+            ? await fetch('/api/smki/accounts/sync', {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${authData.session.access_token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: userId }),
+              }).then((response) => response.ok).catch(() => false)
+            : false;
+          if (!synced) alert('Data tersimpan di Supabase, tetapi belum tersalin ke database Aiven.');
         }
 
         if (authData.session) {
