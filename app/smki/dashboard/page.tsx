@@ -6,8 +6,9 @@ import { Text, LanguageSwitcher, useUiText, getUiText } from "@/components/langu
 import ProfileContent from "@/components/profile/ProfileContent";
 import LogActivity from "@/app/smki/log-activity";
 import SmkiSidebar from "@/components/smki-sidebar";
+import { useResponsiveSidebar } from "@/components/use-responsive-sidebar";
 import { supabase } from "@/lib/supabaseClient";
-import { IT_DEPARTMENT_ID } from "@/lib/activity";
+import { canAccessSmki } from "@/lib/loginDestination";
 import { useNeonActivityEvents } from "@/lib/mid-data-source";
 import { logoutWithActivity, trackActivity, trackActivityAndWait } from "@/query/activity";
 import SmkiDashboardSkeleton from './skeleton';
@@ -325,9 +326,7 @@ function SmkiDashboardInner() {
   const [isLoading, setIsLoading] = useState(true);
   const [dashboardError, setDashboardError] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 768 : true
-  );
+  const [isSidebarOpen, setIsSidebarOpen] = useResponsiveSidebar();
   const [currentUserFullName, setCurrentUserFullName] = useState("Loading...");
   const [successMessage, setSuccessMessage] = useState("");
   const [signingOut, setSigningOut] = useState(false);
@@ -432,8 +431,34 @@ function SmkiDashboardInner() {
     }
 
     const payload = await res.json();
-    type RegisteredRow = { id: string; employee_id: string | null; full_name: string | null; email: string | null; departement_id: string | null; position_id: string | null; is_active: boolean | null; created_at: string };
-    type CandidateRow = { application_id?: string; id?: string; employee_id?: string; employee_code?: string; full_name?: string; email?: string; phone_number?: string; phone?: string; position_title?: string; position?: string; department?: string; departement?: string; departement_id?: string; employment_status?: string };
+    type RegisteredRow = {
+      id: string;
+      employee_id: string | null;
+      full_name: string | null;
+      email: string | null;
+      departement_id: string | null;
+      position_id: string | null;
+      is_active: boolean | null;
+      created_at: string;
+    };
+    type CandidateRow = {
+      application_id?: string;
+      id?: string;
+      generated_user_id?: string | null;
+      employee_id?: string | null;
+      employee_code?: string | null;
+      full_name?: string;
+      email?: string;
+      phone_number?: string;
+      phone?: string;
+      position_title?: string;
+      position?: string;
+      department?: string;
+      departement?: string;
+      departement_id?: string;
+      employment_status?: string;
+    };
+
     const regData: RegisteredRow[] = Array.isArray(payload.registered)
       ? payload.registered
       : [];
@@ -458,21 +483,19 @@ function SmkiDashboardInner() {
     const registeredCodes = new Set(mappedHistory.map((e) => e.employeeId.trim().toLowerCase()));
 
     const mappedAccepted: AcceptedEmployee[] = accData
-      .filter((item) => {
-        const nameKey = (item.full_name || "").trim().toLowerCase();
-        const codeKey = (item.employee_id || item.employee_code || "").trim().toLowerCase();
-        if (codeKey && registeredCodes.has(codeKey)) return false;
-        if (nameKey && registeredNames.has(nameKey)) return false;
-        return true;
-      })
       .map((item, idx: number) => {
         const rawPos = item.position_title || item.position || "Associate Officer";
+        const resolvedCode =
+          (item.generated_user_id || "").trim() ||
+          (item.employee_id || "").trim() ||
+          (item.employee_code || "").trim() ||
+          `EMP-${new Date().getFullYear()}-${String(idx + 1).padStart(3, "0")}`;
+        const employmentStatus: AcceptedEmployee["employmentStatus"] =
+          item.employment_status === "Permanent" ? "Permanent" : "Probation";
+
         return {
           id: String(item.application_id ?? item.id ?? idx),
-          employeeCode:
-            item.employee_id ||
-            item.employee_code ||
-            `EMP-${new Date().getFullYear()}-${String(idx + 1).padStart(3, "0")}`,
+          employeeCode: resolvedCode,
           fullName: item.full_name || "Kandidat Baru",
           personalEmail: item.email || "-",
           phoneNumber: item.phone_number || item.phone || "-",
@@ -481,8 +504,15 @@ function SmkiDashboardInner() {
             rawPos,
             item.department || item.departement || item.departement_id
           ),
-          employmentStatus: item.employment_status === "Permanent" ? "Permanent" : "Probation",
+          employmentStatus,
         };
+      })
+      .filter((cand) => {
+        const nameKey = cand.fullName.trim().toLowerCase();
+        const codeKey = cand.employeeCode.trim().toLowerCase();
+        if (codeKey && registeredCodes.has(codeKey)) return false;
+        if (nameKey && registeredNames.has(nameKey)) return false;
+        return true;
       });
 
     setAcceptedEmployees(mappedAccepted);
@@ -507,14 +537,14 @@ function SmkiDashboardInner() {
 
       if (error || !userData || userData.is_active === false) {
         alert(getUiText("Akses ditolak. Halaman ini khusus untuk Tim IT / Security Admin."));
+        await supabase.auth.signOut();
         router.push("/login");
         return;
       }
 
-      const isITDept = userData.departement_id === IT_DEPARTMENT_ID;
-      const isITPos = userData.position_id === "265c9357-105c-437c-a244-6897122f17c1";
-      if (!isITDept && !isITPos) {
-        router.replace("/landing-page");
+      if (!canAccessSmki(userData.position_id, userData.departement_id)) {
+        await supabase.auth.signOut();
+        router.replace("/login?error=unauthorized");
         return;
       }
 
@@ -547,7 +577,7 @@ function SmkiDashboardInner() {
       if (getLocalDateString() !== initialDate) {
         clearInterval(interval);
         await logoutWithActivity("Sesi berakhir karena hari berganti.");
-        router.push("/landing-page?reason=day_changed");
+        router.push("/login?reason=day_changed");
       }
     }, 5000);
     return () => clearInterval(interval);
@@ -567,9 +597,9 @@ function SmkiDashboardInner() {
           signal: AbortSignal.timeout(4000),
         }).catch(() => null);
       }
-      await trackActivityAndWait("Register", "Kembali ke Landing Page dari dashboard SMKI.");
+      await logoutWithActivity("Logout dari dashboard SMKI.");
     } finally {
-      router.push("/landing-page");
+      router.push("/login");
     }
   }
 
@@ -803,24 +833,24 @@ function SmkiDashboardInner() {
             <button
               type="button"
               onClick={() => router.push('/smki/dashboard?tab=profile')}
-              className="flex items-center gap-2 sm:gap-2.5 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-[#1565d8] cursor-pointer"
+              className="group flex items-center gap-2 sm:gap-2.5 rounded-lg px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:outline-[#1565d8] cursor-pointer"
               aria-label="Buka profil pengguna"
             >
               <div
                 style={{ fontFamily: FONT_HEADING }}
-                className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-[#1565d8] text-[13px] font-bold text-white shadow-xs"
+                className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-[#1565d8] text-[13px] font-bold text-white shadow-xs transition-colors group-hover:bg-[#0f52b8]"
               >
                 IT
               </div>
               <div className="hidden sm:flex flex-col text-left leading-tight">
                 <span
                   style={{ fontFamily: FONT_HEADING }}
-                  className="max-w-[180px] truncate text-[13px] font-semibold text-slate-900 leading-tight"
+                  className="max-w-[180px] truncate text-[13px] font-semibold text-slate-900 leading-tight transition-colors group-hover:text-[#1565d8]"
                   title={currentUserFullName}
                 >
                   {currentUserFullName}
                 </span>
-                <span className="text-[11px] font-normal text-slate-400">
+                <span className="text-[11px] font-normal text-slate-400 transition-colors group-hover:text-slate-600">
                   <Text>Information Technology</Text>
                 </span>
               </div>

@@ -72,7 +72,7 @@ for (const tab of [null, 'log-activity', 'log-login', 'profile']) {
     } });
     const html = renderToStaticMarkup(React.createElement(exports.default));
     const activity = tab === 'log-activity' || tab === 'log-login';
-    assert.equal(html.includes('Dashboard SMKI — Aktivasi Akun Karyawan'), tab === null);
+    assert.equal(html.includes('ISMS Dashboard — Employee Account Activation'), tab === null);
     assert.equal(html.includes('Riwayat Pembuatan Akun'), tab === null);
     assert.equal(html.includes('ACTIVITY_CONTENT'), activity);
     assert.equal(html.includes('PROFILE_CONTENT'), tab === 'profile');

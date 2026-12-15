@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Text, LanguageInput, LanguageSwitcher, useUiText, getUiText } from "@/components/language";
 import SmkiSidebar from "@/components/smki-sidebar";
 import { supabase } from "@/lib/supabaseClient";
-import { IT_DEPARTMENT_ID } from "@/lib/activity";
+import { canAccessSmki } from "@/lib/loginDestination";
 import { useNeonActivityEvents } from "@/lib/mid-data-source";
 import { logoutWithActivity, trackActivity, trackActivityAndWait } from "@/query/activity";
 import AccountMaintainSkeleton from './skeleton';
@@ -489,10 +489,9 @@ function AccountMaintainInner() {
         return;
       }
 
-      const isITDepartment = userData.departement_id === IT_DEPARTMENT_ID;
-      const isITPosition = userData.position_id === "265c9357-105c-437c-a244-6897122f17c1";
-      if (!isITDepartment && !isITPosition) {
-        router.replace("/landing-page");
+      if (!canAccessSmki(userData.position_id, userData.departement_id)) {
+        await supabase.auth.signOut();
+        router.replace("/login?error=unauthorized");
         return;
       }
 
