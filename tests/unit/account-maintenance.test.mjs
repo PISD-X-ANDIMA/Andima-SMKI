@@ -48,7 +48,7 @@ async function attempt(result, { throws = false } = {}) {
     alert: (message) => state.alerts.push(message),
     trackActivity: (...args) => state.logs.push(args),
     setEmployees: (update) => { state.employees = update(state.employees); },
-    notifySuccess: (message) => state.messages.push(translations.translateUi(message, 'id') ?? message),
+    setSuccessModal: (modal) => state.messages.push(modal),
     setDeleteConfirmEmployee: (value) => { state.closed = value === null; },
     setTimeout() {},
   };
@@ -85,7 +85,10 @@ test('delete reports success only after the requested account is confirmed delet
   const state = await attempt({ data: [{ id: 'target-account' }], error: null });
   assert.equal(state.employees.length, 0);
   assert.equal(state.alerts.length, 0);
-  assert.match(state.messages[0], /berhasil dihapus/);
+  assert.equal(state.messages.length, 1);
+  assert.equal(state.messages[0].variant, 'delete');
+  assert.equal(state.messages[0].title, 'Successfully Deleted');
+  assert.match(state.messages[0].description, /Deleted Permanently/);
   assert.equal(state.logs.length, 1);
   assert.equal(state.logs[0][0], 'Delete');
 });

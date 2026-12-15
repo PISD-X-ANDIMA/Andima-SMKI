@@ -100,6 +100,12 @@ const DIRECTOR_DEPARTMENTS = [
 
 const PER_PAGE_OPTIONS = [10, 20, 50, 100, 150] as const;
 
+type SuccessModalState = {
+  title: string;
+  description: string;
+  variant: "deactivate" | "activate" | "delete";
+} | null;
+
 function isValidPositionForDepartment(position: string, department: string): boolean {
   if (!department || department === "All") return true;
   if (position === "Director") {
@@ -132,9 +138,18 @@ function HamburgerIcon() {
   );
 }
 
-function SmkiPillLanguageSwitcher() {
+function SmkiPillLanguageSwitcher({
+  onLanguageChange,
+}: {
+  onLanguageChange?: (lang: "EN" | "ID") => void;
+}) {
   const [activeLang, setActiveLang] = useState<"EN" | "ID">("EN");
   const [wrapperEl, setWrapperEl] = useState<HTMLDivElement | null>(null);
+
+  const updateLang = (nextLang: "EN" | "ID") => {
+    setActiveLang(nextLang);
+    onLanguageChange?.(nextLang);
+  };
 
   const detectLangFromElement = (el: HTMLElement): "EN" | "ID" | null => {
     const attrs = [
@@ -188,22 +203,22 @@ function SmkiPillLanguageSwitcher() {
     if (activeCandidate) {
       const detected = detectLangFromElement(activeCandidate);
       if (detected) {
-        setActiveLang(detected);
+        updateLang(detected);
         return;
       }
     }
 
     const text = (wrapperEl.textContent || "").trim().toUpperCase();
     if (text === "ID" || text.includes("INDONESIA")) {
-      setActiveLang("ID");
+      updateLang("ID");
     } else if (text === "EN" || text.includes("ENGLISH")) {
-      setActiveLang("EN");
+      updateLang("EN");
     }
   };
 
   useEffect(() => {
-    syncLanguageFromDom();
-    if (!wrapperEl) return;
+    const timer = window.setTimeout(syncLanguageFromDom, 0);
+    if (!wrapperEl) return () => window.clearTimeout(timer);
 
     const observer = new MutationObserver(() => {
       syncLanguageFromDom();
@@ -216,11 +231,11 @@ function SmkiPillLanguageSwitcher() {
       characterData: true,
     });
 
-    return () => observer.disconnect();
+    return () => { window.clearTimeout(timer); observer.disconnect(); };
   }, [wrapperEl]);
 
   const triggerLanguage = (target: "EN" | "ID") => {
-    setActiveLang(target);
+    updateLang(target);
     if (!wrapperEl) return;
 
     const candidates = Array.from(
@@ -374,10 +389,11 @@ function AccountMaintainInner() {
   const [isLoading, setIsLoading] = useState(true);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [isSidebarOpen, setIsSidebarOpen] = useState(() =>
-  typeof window !== "undefined" ? window.innerWidth >= 768 : true
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true
   );
   const [currentUserFullName, setCurrentUserFullName] = useState("Loading...");
-  const [successMessage, setSuccessMessage] = useState("");
+  const [activeLang, setActiveLang] = useState<"EN" | "ID">("EN");
+  const [successModal, setSuccessModal] = useState<SuccessModalState>(null);
   const [signingOut, setSigningOut] = useState(false);
 
   const [selectedDepartment, setSelectedDepartment] = useState("All");
@@ -397,10 +413,10 @@ function AccountMaintainInner() {
   const [statusConfirmEmployee, setStatusConfirmEmployee] = useState<Employee | null>(null);
   const [deleteConfirmEmployee, setDeleteConfirmEmployee] = useState<Employee | null>(null);
 
-  const notifySuccess = (msg: string) => {
-    setSuccessMessage(msg);
-    setTimeout(() => setSuccessMessage(""), 5000);
-  };
+  const showingLabel = activeLang === "ID" ? "Menampilkan" : "Showing";
+  const ofLabel = activeLang === "ID" ? "dari" : "of";
+  const employeesLabel = activeLang === "ID" ? "karyawan" : "employees";
+  const perPageLabel = activeLang === "ID" ? "per halaman" : "per page";
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -411,22 +427,24 @@ function AccountMaintainInner() {
       if (perPageDropdownRef.current && !perPageDropdownRef.current.contains(target)) {
         setIsPerPageOpen(false);
       }
-
     }
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
   const fetchEmployees = async () => {
-    const accountsQuery = () => supabase
-      .from("b2_register")
-      .select(
-        "id, employee_id, full_name, email, phone, departement_id, position_id, employment_status, is_active, created_at"
-      )
-      .order("created_at", { ascending: false });
+    const accountsQuery = () =>
+      supabase
+        .from("b2_register")
+        .select(
+          "id, employee_id, full_name, email, phone, departement_id, position_id, employment_status, is_active, created_at"
+        )
+        .order("created_at", { ascending: false });
     let data: Awaited<ReturnType<typeof accountsQuery>>["data"] = null;
     if (useNeonActivityEvents) {
-      const { data: { session } } = await supabase.auth.getSession();
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
       if (session) {
         try {
           const response = await fetch("/api/smki/accounts", {
@@ -592,11 +610,16 @@ function AccountMaintainInner() {
 
   const syncAccountToAiven = async (id: string) => {
     if (!useNeonActivityEvents) return;
-    const { data: { session } } = await supabase.auth.getSession();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
     const response = session
       ? await fetch("/api/smki/accounts/sync", {
           method: "POST",
-          headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
+          headers: {
+            Authorization: `Bearer ${session.access_token}`,
+            "Content-Type": "application/json",
+          },
           body: JSON.stringify({ id }),
         }).catch(() => null)
       : null;
@@ -606,17 +629,25 @@ function AccountMaintainInner() {
   };
 
   const deleteAccountWithAiven = async (id: string) => {
-    const { data: { session } } = await supabase.auth.getSession();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
     if (!session) return { data: null, error: { code: "", message: "Sesi login tidak ditemukan." } };
     try {
       const response = await fetch("/api/smki/accounts/sync", {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify({ id }),
       });
       if (response.ok) return { data: [{ id }], error: null };
       if (response.status === 403) return { data: null, error: { code: "42501", message: "" } };
-      const body = (await response.json().catch(() => null)) as { code?: string; message?: string } | null;
+      const body = (await response.json().catch(() => null)) as {
+        code?: string;
+        message?: string;
+      } | null;
       return {
         data: null,
         error: { code: body?.code ?? "", message: body?.message ?? `HTTP ${response.status}` },
@@ -628,8 +659,9 @@ function AccountMaintainInner() {
 
   const handleConfirmToggleStatus = async () => {
     if (!statusConfirmEmployee) return;
-    const targetId = statusConfirmEmployee.id;
-    const willBeActive = !statusConfirmEmployee.isActive;
+    const targetEmployee = statusConfirmEmployee;
+    const targetId = targetEmployee.id;
+    const willBeActive = !targetEmployee.isActive;
 
     try {
       const { data, error } = await supabase
@@ -657,19 +689,21 @@ function AccountMaintainInner() {
       trackActivity(
         willBeActive ? "Activate" : "Deactivate",
         `${willBeActive ? "Mengaktifkan" : "Menonaktifkan"} akun ${
-          statusConfirmEmployee.name
-        } (${statusConfirmEmployee.email}).`
+          targetEmployee.name
+        } (${targetEmployee.email}).`
       );
 
       setEmployees((prev) =>
         prev.map((emp) => (emp.id === targetId ? { ...emp, isActive: willBeActive } : emp))
       );
 
-      notifySuccess(
-        willBeActive
-          ? `Account ${statusConfirmEmployee.name} has been successfully activated.`
-          : `Account ${statusConfirmEmployee.name} has been successfully deactivated.`
-      );
+      setSuccessModal({
+        title: willBeActive ? "Successfully Activated" : "Successfully Deactivated",
+        description: willBeActive
+          ? `Account ${targetEmployee.name} Has Been Activated`
+          : `Account ${targetEmployee.name} Has Been Deactivated`,
+        variant: willBeActive ? "activate" : "deactivate",
+      });
     } catch {
       alert(getUiText("Terjadi kesalahan sistem saat memperbarui status."));
     } finally {
@@ -679,7 +713,8 @@ function AccountMaintainInner() {
 
   const handleConfirmDelete = async () => {
     if (!deleteConfirmEmployee) return;
-    const targetId = deleteConfirmEmployee.id;
+    const targetEmployee = deleteConfirmEmployee;
+    const targetId = targetEmployee.id;
 
     try {
       const { data, error } = useNeonActivityEvents
@@ -692,9 +727,15 @@ function AccountMaintainInner() {
 
       if (error) {
         if (error.code === "23503" || error.code === "23001") {
-          alert(getUiText("Akun belum dapat dihapus karena masih digunakan oleh data lain, misalnya KPI, absensi, atau transaksi. Gunakan fitur nonaktifkan akun dan koordinasikan dengan pemilik data terkait."));
+          alert(
+            getUiText(
+              "Akun belum dapat dihapus karena masih digunakan oleh data lain, misalnya KPI, absensi, atau transaksi. Gunakan fitur nonaktifkan akun dan koordinasikan dengan pemilik data terkait."
+            )
+          );
         } else if (error.code === "42501") {
-          alert(getUiText("Akses hapus akun ditolak oleh aturan database. Hubungi pengelola akses SMKI."));
+          alert(
+            getUiText("Akses hapus akun ditolak oleh aturan database. Hubungi pengelola akses SMKI.")
+          );
         } else {
           alert(getUiText("Gagal menghapus karyawan dari database: ") + error.message);
         }
@@ -707,13 +748,15 @@ function AccountMaintainInner() {
 
       trackActivity(
         "Delete",
-        `Menghapus karyawan ${deleteConfirmEmployee.name} (${deleteConfirmEmployee.email}).`
+        `Menghapus karyawan ${targetEmployee.name} (${targetEmployee.email}).`
       );
 
       setEmployees((prev) => prev.filter((emp) => emp.id !== targetId));
-      notifySuccess(
-        `Employee ${deleteConfirmEmployee.name} has been permanently deleted.`
-      );
+      setSuccessModal({
+        title: "Successfully Deleted",
+        description: `Account ${targetEmployee.name} Has Been Deleted Permanently`,
+        variant: "delete",
+      });
     } catch {
       alert(getUiText("Terjadi kesalahan sistem saat menghapus data."));
     } finally {
@@ -722,7 +765,7 @@ function AccountMaintainInner() {
   };
 
   if (isLoading) {
-  return <AccountMaintainSkeleton />;
+    return <AccountMaintainSkeleton />;
   }
 
   return (
@@ -802,7 +845,7 @@ function AccountMaintainInner() {
 
           {/* Right: Language Switcher + Divider + User Profile */}
           <div className="flex shrink-0 items-center gap-2 sm:gap-3.5">
-            <SmkiPillLanguageSwitcher />
+            <SmkiPillLanguageSwitcher onLanguageChange={setActiveLang} />
 
             <div className="hidden sm:block h-5 w-px bg-slate-200" aria-hidden="true" />
 
@@ -833,35 +876,6 @@ function AccountMaintainInner() {
             </button>
           </div>
         </header>
-
-        {/* TOAST SUKSES */}
-        {successMessage && (
-          <div
-            role="status"
-            className="fixed right-3 sm:right-6 top-[68px] z-50 w-[calc(100vw-24px)] max-w-[380px] rounded-2xl border border-[#86efac] bg-[#ecfdf5] px-5 py-4 shadow-lg"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div
-                  className="text-[13px] font-extrabold uppercase tracking-wide text-[#064e3b]"
-                  style={{ fontFamily: FONT_HEADING }}
-                >
-                  <Text>Success</Text>
-                </div>
-                <p className="mt-1 mb-0 text-[13px] font-medium leading-snug text-[#047857]">
-                  <Text dynamic>{successMessage}</Text>
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSuccessMessage("")}
-                className="text-xs font-bold text-[#047857] cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-          </div>
-        )}
 
         {/* KONTEN ACCOUNT MAINTAINS */}
         <div className="flex-1 overflow-y-auto box-border bg-[#f1f3fc] p-2.5 sm:p-3 lg:px-5 lg:py-3">
@@ -1010,231 +1024,254 @@ function AccountMaintainInner() {
             </div>
           </div>
 
-            <div className="w-full rounded-xl border border-slate-200 bg-white shadow-2xs">
-              {/* AREA SCROLL HORIZONTAL KHUSUS ISI TABEL */}
-              <div className="w-full overflow-x-auto rounded-t-xl">
-                <div className="min-w-[880px]">
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "1.4fr 1.3fr 1.2fr 1.1fr 0.75fr",
-                      columnGap: "16px",
-                      alignItems: "center",
-                      padding: "10px 16px",
-                      background: "#f8fafc",
-                      color: "#64748b",
-                      fontSize: "11px",
-                      fontWeight: 700,
-                      fontFamily: FONT_HEADING,
-                      letterSpacing: "0.5px",
-                      borderBottom: "1px solid #e2e8f0",
-                    }}
-                  >
-                    <div><Text>{"EMPLOYEE'S NAME"}</Text></div>
-                    <div><Text>E-MAIL</Text></div>
-                    <div><Text>DEPARTMENT</Text></div>
-                    <div><Text>POSITION</Text></div>
-                    <div style={{ textAlign: "center" }}><Text>ACTION</Text></div>
-                  </div>
+          <div className="w-full rounded-xl border border-slate-200 bg-white shadow-2xs">
+            {/* AREA SCROLL HORIZONTAL KHUSUS ISI TABEL */}
+            <div className="w-full overflow-x-auto rounded-t-xl">
+              <div className="min-w-[880px]">
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1.4fr 1.3fr 1.2fr 1.1fr 0.75fr",
+                    columnGap: "16px",
+                    alignItems: "center",
+                    padding: "10px 16px",
+                    background: "#f8fafc",
+                    color: "#64748b",
+                    fontSize: "11px",
+                    fontWeight: 700,
+                    fontFamily: FONT_HEADING,
+                    letterSpacing: "0.5px",
+                    borderBottom: "1px solid #e2e8f0",
+                  }}
+                >
+                  <div><Text>{"EMPLOYEE'S NAME"}</Text></div>
+                  <div><Text>E-MAIL</Text></div>
+                  <div><Text>DEPARTMENT</Text></div>
+                  <div><Text>POSITION</Text></div>
+                  <div style={{ textAlign: "center" }}><Text>ACTION</Text></div>
+                </div>
 
-                  {currentEmployees.length > 0 ? (
-                    currentEmployees.map((employee) => (
-                      <div
-                        key={employee.id}
-                        style={{
-                          display: "grid",
-                          gridTemplateColumns: "1.4fr 1.3fr 1.2fr 1.1fr 0.75fr",
-                          columnGap: "16px",
-                          alignItems: "center",
-                          padding: "12px 16px",
-                          borderBottom: "1px solid #f1f5f9",
-                          fontSize: "12px",
-                          fontFamily: FONT_BODY,
-                          color: !employee.isActive ? "#94a3b8" : "#1e293b",
-                          background: "#ffffff",
-                        }}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0 font-semibold">
-                          <span
-                            style={{
-                              width: "26px",
-                              height: "26px",
-                              borderRadius: "50%",
-                              background: "#cbd5e1",
-                              color: "#334155",
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              fontSize: "11px",
-                              fontWeight: 700,
-                              fontFamily: FONT_HEADING,
-                              flexShrink: 0,
-                            }}
-                          >
-                            {employee.initial}
-                          </span>
-                          <span title={employee.name} className="truncate">
-                            {truncateText(employee.name, 25)}
-                          </span>
-                        </div>
-
-                        <div
-                          title={employee.email}
-                          className="min-w-0 truncate text-[#64748b]"
+                {currentEmployees.length > 0 ? (
+                  currentEmployees.map((employee) => (
+                    <div
+                      key={employee.id}
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "1.4fr 1.3fr 1.2fr 1.1fr 0.75fr",
+                        columnGap: "16px",
+                        alignItems: "center",
+                        padding: "12px 16px",
+                        borderBottom: "1px solid #f1f5f9",
+                        fontSize: "12px",
+                        fontFamily: FONT_BODY,
+                        color: !employee.isActive ? "#94a3b8" : "#1e293b",
+                        background: "#ffffff",
+                      }}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0 font-semibold">
+                        <span
+                          style={{
+                            width: "26px",
+                            height: "26px",
+                            borderRadius: "50%",
+                            background: "#cbd5e1",
+                            color: "#334155",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            fontSize: "11px",
+                            fontWeight: 700,
+                            fontFamily: FONT_HEADING,
+                            flexShrink: 0,
+                          }}
                         >
-                          {employee.email}
-                        </div>
-
-                        <div
-                          title={employee.department}
-                          className="min-w-0 truncate font-medium text-[#334155]"
-                        >
-                          <Text dynamic>{employee.department}</Text>
-                        </div>
-
-                        <div
-                          title={employee.position}
-                          className="min-w-0 truncate font-medium text-[#334155]"
-                        >
-                          <Text dynamic>{employee.position}</Text>
-                        </div>
-
-                        <div className="flex items-center justify-center gap-3 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenStatusConfirm(employee)}
-                            style={{ border: 0, background: "transparent", cursor: "pointer", padding: 0 }}
-                            title={employee.isActive ? t("Deactivate Account") : t("Activate Account")}
-                          >
-                            <DisableIcon active={employee.isActive} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenDeleteConfirm(employee)}
-                            style={{ border: 0, background: "transparent", cursor: "pointer", padding: 0 }}
-                            title={t("Delete Employee")}
-                          >
-                            <DeleteIcon />
-                          </button>
-                        </div>
+                          {employee.initial}
+                        </span>
+                        <span title={employee.name} className="truncate">
+                          {truncateText(employee.name, 25)}
+                        </span>
                       </div>
-                    ))
-                  ) : (
-                    <div style={{ padding: "24px", textAlign: "center", color: "#94a3b8", fontSize: "12px" }}>
-                      <Text>No employees found.</Text>
+
+                      <div
+                        title={employee.email}
+                        className="min-w-0 truncate text-[#64748b]"
+                      >
+                        {employee.email}
+                      </div>
+
+                      <div
+                        title={employee.department}
+                        className="min-w-0 truncate font-medium text-[#334155]"
+                      >
+                        <Text dynamic>{employee.department}</Text>
+                      </div>
+
+                      <div
+                        title={employee.position}
+                        className="min-w-0 truncate font-medium text-[#334155]"
+                      >
+                        <Text dynamic>{employee.position}</Text>
+                      </div>
+
+                      <div className="flex items-center justify-center gap-3 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenStatusConfirm(employee)}
+                          style={{ border: 0, background: "transparent", cursor: "pointer", padding: 0 }}
+                          title={employee.isActive ? t("Deactivate Account") : t("Activate Account")}
+                        >
+                          <DisableIcon active={employee.isActive} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenDeleteConfirm(employee)}
+                          style={{ border: 0, background: "transparent", cursor: "pointer", padding: 0 }}
+                          title={t("Delete Employee")}
+                        >
+                          <DeleteIcon />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div style={{ padding: "24px", textAlign: "center", color: "#94a3b8", fontSize: "12px" }}>
+                    <Text>No employees found.</Text>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* FOOTER PAGINATION MENYATU DI DALAM KOTAK TABEL */}
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-b-xl border-t border-slate-200 bg-white px-4 py-3">
+              <div className="flex flex-wrap items-center gap-3 text-[12px] text-slate-500">
+                <div>
+                  <span>{showingLabel}</span>{" "}
+                  <span className="font-bold text-slate-800">
+                    {filteredEmployees.length === 0 ? 0 : indexOfFirstItem + 1}–
+                    {Math.min(indexOfLastItem, filteredEmployees.length)}
+                  </span>{" "}
+                  <span>{ofLabel}</span> {filteredEmployees.length}{" "}
+                  <span>{employeesLabel}</span>
+                </div>
+
+                <span className="h-4 w-px bg-slate-200" aria-hidden="true" />
+
+                <div ref={perPageDropdownRef} className="relative flex items-center gap-2">
+                  <span className="text-slate-500">
+                    <span>{perPageLabel}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsPerPageOpen((prev) => !prev)}
+                    aria-expanded={isPerPageOpen}
+                    className="inline-flex h-8 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-[12px] font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-50 cursor-pointer"
+                  >
+                    <span>{itemsPerPage}</span>
+                    <svg
+                      viewBox="0 0 24 24"
+                      className={`size-3.5 text-slate-400 transition-transform duration-200 ${
+                        isPerPageOpen ? "rotate-180" : "rotate-0"
+                      }`}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M6 9l6 6 6-6" />
+                    </svg>
+                  </button>
+
+                  {isPerPageOpen && (
+                    <div
+                      role="listbox"
+                      className="absolute bottom-full left-1/2 z-40 mb-2 w-[124px] -translate-x-1/2 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-xl"
+                    >
+                      {PER_PAGE_OPTIONS.map((option) => {
+                        const isSelected = itemsPerPage === option;
+                        return (
+                          <button
+                            key={option}
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            onClick={() => {
+                              setItemsPerPage(option);
+                              setCurrentPageNum(1);
+                              setPageInput("");
+                              setIsPerPageOpen(false);
+                            }}
+                            className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[13px] transition-colors cursor-pointer ${
+                              isSelected
+                                ? "bg-[#eff6ff] font-semibold text-[#1565d8]"
+                                : "font-medium text-slate-700 hover:bg-slate-50"
+                            }`}
+                          >
+                            <span>{option}</span>
+                            {isSelected && (
+                              <svg
+                                viewBox="0 0 24 24"
+                                className="size-4 text-[#1565d8]"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth={2.4}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              >
+                                <polyline points="20 6 9 17 4 12" />
+                              </svg>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
               </div>
 
-              {/* FOOTER PAGINATION MENYATU DI DALAM KOTAK TABEL */}
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-b-xl border-t border-slate-200 bg-white px-4 py-3">
-                <div className="flex flex-wrap items-center gap-3 text-[12px] text-slate-500">
-                  <div>
-                    <Text>Showing</Text>{" "}
-                    <span className="font-bold text-slate-800">
-                      {filteredEmployees.length === 0 ? 0 : indexOfFirstItem + 1}–
-                      {Math.min(indexOfLastItem, filteredEmployees.length)}
-                    </span>{" "}
-                    <Text>of</Text> {filteredEmployees.length}{" "}
-                    <Text>employees</Text>
-                  </div>
+              {/* Kanan: Pill Pagination dengan Input Ketik Nomor Halaman di Tengah */}
+              <div className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-1 shadow-2xs">
+                {/* Prev */}
+                <button
+                  type="button"
+                  disabled={currentPageNum <= 1}
+                  onClick={() => {
+                    setCurrentPageNum((p) => Math.max(1, p - 1));
+                    setPageInput("");
+                  }}
+                  aria-label={t("Previous page")}
+                  className="flex size-7 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M15 18l-6-6 6-6" />
+                  </svg>
+                </button>
 
-                  <span className="h-4 w-px bg-slate-200" aria-hidden="true" />
-
-                  <div ref={perPageDropdownRef} className="relative flex items-center gap-2">
-                    <span className="text-slate-500">
-                      <Text>per page</Text>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setIsPerPageOpen((prev) => !prev)}
-                      aria-expanded={isPerPageOpen}
-                      className="inline-flex h-8 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-[12px] font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-50 cursor-pointer"
-                    >
-                      <span>{itemsPerPage}</span>
-                      <svg
-                        viewBox="0 0 24 24"
-                        className={`size-3.5 text-slate-400 transition-transform duration-200 ${
-                          isPerPageOpen ? "rotate-180" : "rotate-0"
+                {totalPages <= 6 ? (
+                  Array.from({ length: totalPages }, (_, idx) => idx + 1).map((page) => {
+                    const isActive = page === currentPageNum;
+                    return (
+                      <button
+                        key={page}
+                        type="button"
+                        onClick={() => {
+                          setCurrentPageNum(page);
+                          setPageInput("");
+                        }}
+                        className={`flex size-7 items-center justify-center rounded-full text-[12px] font-semibold transition-colors cursor-pointer ${
+                          isActive
+                            ? "bg-[#1565d8] text-white shadow-2xs"
+                            : "text-slate-700 hover:bg-slate-100"
                         }`}
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth={2}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
                       >
-                        <path d="M6 9l6 6 6-6" />
-                      </svg>
-                    </button>
-
-                    {isPerPageOpen && (
-                      <div
-                        role="listbox"
-                        className="absolute bottom-full left-1/2 z-40 mb-2 w-[124px] -translate-x-1/2 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-xl"
-                      >
-                        {PER_PAGE_OPTIONS.map((option) => {
-                          const isSelected = itemsPerPage === option;
-                          return (
-                            <button
-                              key={option}
-                              type="button"
-                              role="option"
-                              aria-selected={isSelected}
-                              onClick={() => {
-                                setItemsPerPage(option);
-                                setCurrentPageNum(1);
-                                setPageInput("");
-                                setIsPerPageOpen(false);
-                              }}
-                              className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[13px] transition-colors cursor-pointer ${
-                                isSelected
-                                  ? "bg-[#eff6ff] font-semibold text-[#1565d8]"
-                                  : "font-medium text-slate-700 hover:bg-slate-50"
-                              }`}
-                            >
-                              <span>{option}</span>
-                              {isSelected && (
-                                <svg
-                                  viewBox="0 0 24 24"
-                                  className="size-4 text-[#1565d8]"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  strokeWidth={2.4}
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                >
-                                  <polyline points="20 6 9 17 4 12" />
-                                </svg>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Kanan: Pill Pagination dengan Input Ketik Nomor Halaman di Tengah */}
-                <div className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-1 shadow-2xs">
-                  {/* Prev */}
-                  <button
-                    type="button"
-                    disabled={currentPageNum <= 1}
-                    onClick={() => {
-                      setCurrentPageNum((p) => Math.max(1, p - 1));
-                      setPageInput("");
-                    }}
-                    aria-label={t("Previous page")}
-                    className="flex size-7 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
-                  >
-                    <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M15 18l-6-6 6-6" />
-                    </svg>
-                  </button>
-
-                  {totalPages <= 6 ? (
-                    Array.from({ length: totalPages }, (_, idx) => idx + 1).map((page) => {
+                        {page}
+                      </button>
+                    );
+                  })
+                ) : (
+                  <>
+                    {/* Halaman awal (1..4) */}
+                    {[1, 2, 3, 4].map((page) => {
                       const isActive = page === currentPageNum;
                       return (
                         <button
@@ -1253,113 +1290,91 @@ function AccountMaintainInner() {
                           {page}
                         </button>
                       );
-                    })
-                  ) : (
-                    <>
-                      {/* Halaman awal (1..4) */}
-                      {[1, 2, 3, 4].map((page) => {
-                        const isActive = page === currentPageNum;
-                        return (
-                          <button
-                            key={page}
-                            type="button"
-                            onClick={() => {
-                              setCurrentPageNum(page);
-                              setPageInput("");
-                            }}
-                            className={`flex size-7 items-center justify-center rounded-full text-[12px] font-semibold transition-colors cursor-pointer ${
-                              isActive
-                                ? "bg-[#1565d8] text-white shadow-2xs"
-                                : "text-slate-700 hover:bg-slate-100"
-                            }`}
-                          >
-                            {page}
-                          </button>
-                        );
-                      })}
+                    })}
 
-                      {/* Input tengah ketik halaman (1-totalPages) */}
-                      <div className="relative group mx-0.5">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          value={pageInput}
-                          placeholder={
-                            currentPageNum > 4 && currentPageNum < totalPages
-                              ? String(currentPageNum)
-                              : `1–${totalPages}`
-                          }
-                          aria-label={`${t("Type a page number")} (1–${totalPages})`}
-                          onChange={(e) => {
-                            const digitsOnly = e.target.value.replace(/\D/g, "");
-                            setPageInput(digitsOnly);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              const parsed = Number(pageInput);
-                              if (parsed >= 1 && parsed <= totalPages) {
-                                setCurrentPageNum(parsed);
-                              }
-                              setPageInput("");
-                            }
-                          }}
-                          onBlur={() => {
+                    {/* Input tengah ketik halaman (1-totalPages) */}
+                    <div className="relative group mx-0.5">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={pageInput}
+                        placeholder={
+                          currentPageNum > 4 && currentPageNum < totalPages
+                            ? String(currentPageNum)
+                            : `1–${totalPages}`
+                        }
+                        aria-label={`${t("Type a page number")} (1–${totalPages})`}
+                        onChange={(e) => {
+                          const digitsOnly = e.target.value.replace(/\D/g, "");
+                          setPageInput(digitsOnly);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
                             const parsed = Number(pageInput);
                             if (parsed >= 1 && parsed <= totalPages) {
                               setCurrentPageNum(parsed);
                             }
                             setPageInput("");
-                          }}
-                          className={`h-7 w-[58px] rounded-md border px-1.5 text-center text-[11px] font-semibold outline-none transition-all ${
-                            currentPageNum > 4 && currentPageNum < totalPages
-                              ? "border-[#1565d8] bg-blue-50/60 text-[#1565d8] placeholder-[#1565d8]"
-                              : "border-slate-300 bg-white text-slate-700 placeholder-slate-400 focus:border-[#1565d8]"
-                          }`}
-                        />
-                        {/* Tooltip hitam saat hover/focus */}
-                        <div className="pointer-events-none absolute bottom-full left-1/2 z-40 mb-2 -translate-x-1/2 whitespace-nowrap rounded-lg bg-[#1e293b] px-2.5 py-1 text-[11px] font-semibold text-white opacity-0 shadow-md transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-                          {t("Type a page number")} (1–{totalPages})
-                        </div>
-                      </div>
-
-                      {/* Halaman terakhir */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCurrentPageNum(totalPages);
+                          }
+                        }}
+                        onBlur={() => {
+                          const parsed = Number(pageInput);
+                          if (parsed >= 1 && parsed <= totalPages) {
+                            setCurrentPageNum(parsed);
+                          }
                           setPageInput("");
                         }}
-                        className={`flex h-7 min-w-[28px] px-1.5 items-center justify-center rounded-full text-[12px] font-semibold transition-colors cursor-pointer ${
-                          currentPageNum === totalPages
-                            ? "bg-[#1565d8] text-white shadow-2xs"
-                            : "text-slate-700 hover:bg-slate-100"
+                        className={`h-7 w-[58px] rounded-md border px-1.5 text-center text-[11px] font-semibold outline-none transition-all ${
+                          currentPageNum > 4 && currentPageNum < totalPages
+                            ? "border-[#1565d8] bg-blue-50/60 text-[#1565d8] placeholder-[#1565d8]"
+                            : "border-slate-300 bg-white text-slate-700 placeholder-slate-400 focus:border-[#1565d8]"
                         }`}
-                      >
-                        {totalPages}
-                      </button>
-                    </>
-                  )}
+                      />
+                      {/* Tooltip hitam saat hover/focus */}
+                      <div className="pointer-events-none absolute bottom-full left-1/2 z-40 mb-2 -translate-x-1/2 whitespace-nowrap rounded-lg bg-[#1e293b] px-2.5 py-1 text-[11px] font-semibold text-white opacity-0 shadow-md transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                        {t("Type a page number")} (1–{totalPages})
+                      </div>
+                    </div>
 
-                  {/* Next */}
-                  <button
-                    type="button"
-                    disabled={currentPageNum >= totalPages}
-                    onClick={() => {
-                      setCurrentPageNum((p) => Math.min(totalPages, p + 1));
-                      setPageInput("");
-                    }}
-                    aria-label={t("Next page")}
-                    className="flex size-7 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
-                  >
-                    <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M9 18l6-6-6-6" />
-                    </svg>
-                  </button>
-                </div>
+                    {/* Halaman terakhir */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCurrentPageNum(totalPages);
+                        setPageInput("");
+                      }}
+                      className={`flex h-7 min-w-[28px] px-1.5 items-center justify-center rounded-full text-[12px] font-semibold transition-colors cursor-pointer ${
+                        currentPageNum === totalPages
+                          ? "bg-[#1565d8] text-white shadow-2xs"
+                          : "text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {totalPages}
+                    </button>
+                  </>
+                )}
+
+                {/* Next */}
+                <button
+                  type="button"
+                  disabled={currentPageNum >= totalPages}
+                  onClick={() => {
+                    setCurrentPageNum((p) => Math.min(totalPages, p + 1));
+                    setPageInput("");
+                  }}
+                  aria-label={t("Next page")}
+                  className="flex size-7 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M9 18l6-6-6-6" />
+                  </svg>
+                </button>
               </div>
             </div>
-            </div>
-        </section>
+          </div>
+        </div>
+      </section>
+
       {/* MODAL KONFIRMASI STATUS */}
       {statusConfirmEmployee && (
         <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
@@ -1426,6 +1441,81 @@ function AccountMaintainInner() {
                 <Text>No</Text>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL POP-UP NOTIFIKASI SUKSES */}
+      {successModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[1px] flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-[360px] rounded-2xl bg-white px-7 py-6 text-center shadow-2xl border border-slate-100">
+            <div className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-xl bg-[#ecfdf5] text-[#10b981]">
+              {successModal.variant === "activate" ? (
+                <svg
+                  viewBox="0 0 24 24"
+                  className="h-5 w-5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2.2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="m9 12 2 2 4-4" />
+                </svg>
+              ) : successModal.variant === "deactivate" ? (
+                <svg
+                  viewBox="0 0 24 24"
+                  className="h-5 w-5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2.2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="m4.9 4.9 14.2 14.2" />
+                </svg>
+              ) : (
+                <svg
+                  viewBox="0 0 24 24"
+                  className="h-5 w-5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polyline points="3 6 5 6 21 6" />
+                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                  <line x1="10" y1="11" x2="10" y2="17" />
+                  <line x1="14" y1="11" x2="14" y2="17" />
+                </svg>
+              )}
+            </div>
+
+            <h3
+              style={{ fontFamily: FONT_HEADING }}
+              className="text-[17px] font-bold text-slate-900 mb-1"
+            >
+              <Text dynamic>{successModal.title}</Text>
+            </h3>
+
+            <p className="text-[12px] text-slate-500 mb-5 leading-relaxed">
+              <Text dynamic>{successModal.description}</Text>
+            </p>
+
+            <button
+              type="button"
+              onClick={() => setSuccessModal(null)}
+              className="px-7 py-2 rounded-lg bg-[#155DFC] hover:bg-[#1049c9] text-white text-[12px] font-semibold cursor-pointer transition-colors"
+            >
+              <Text>Return</Text>
+            </button>
           </div>
         </div>
       )}
