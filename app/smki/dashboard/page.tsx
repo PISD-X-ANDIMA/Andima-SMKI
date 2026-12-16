@@ -40,6 +40,7 @@ const POSITION_UUID_MAP: Record<string, string> = {
   "HR Manager": "446c8f5a-e923-4668-924d-75e28002fa03",
   "Associate Officer": "7f6c629b-2300-4229-8c24-9df137c3cff2",
   "Information Technology": "265c9357-105c-437c-a244-6897122f17c1",
+  "Tim IT": "265c9357-105c-437c-a244-6897122f17c1",
   "Accounting Associate": "8669bd7b-bad6-497e-8bbd-39039949224a",
   "Manager of Accounting": "8b14d133-0c6c-4867-a807-373cf462e5fe",
   "Cash Manager": "4b7c8e36-f133-4e2b-9b98-c1a1554d1545",
@@ -61,6 +62,7 @@ const VALID_POSITION_DEPARTMENTS: Record<string, string> = {
   "HR Manager": "Human Capital & Culture",
   "Associate Officer": "Human Capital & Culture",
   "Information Technology": "Information Technology",
+  "Tim IT": "Information Technology",
   "Accounting Associate": "Finance, Accounting & Tax",
   "Manager of Accounting": "Finance, Accounting & Tax",
   "Cash Manager": "Finance, Accounting & Tax",
@@ -104,9 +106,9 @@ const DEPARTMENT_CARD_CONFIG: Record<
   },
   "Information Technology": {
     shortCode: "IT",
-    dotColor: "#7C3AED",
-    badgeBg: "#EDE9FE",
-    badgeText: "#6D28D9",
+    dotColor: "#D97706",
+    badgeBg: "#FEF3C7",
+    badgeText: "#92400E",
   },
 };
 
