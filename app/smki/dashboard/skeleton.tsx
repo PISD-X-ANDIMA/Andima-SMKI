@@ -138,8 +138,8 @@ export default function SmkiDashboardSkeleton() {
             <div className="h-9 w-40 rounded-xl bg-slate-200 shrink-0" />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {[1, 2, 3].map((col) => (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {[1, 2, 3, 4].map((col) => (
               <div
                 key={col}
                 className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-3"

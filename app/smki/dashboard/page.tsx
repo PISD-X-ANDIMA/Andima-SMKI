@@ -743,6 +743,7 @@ function SmkiDashboardInner() {
     "Human Capital & Culture",
     "Finance, Accounting & Tax",
     "Commercial & Customer Success",
+    "Information Technology",
     ...(acceptedEmployees.some((e) => e.department === "Information Technology")
       ? ["Information Technology"]
       : []),
