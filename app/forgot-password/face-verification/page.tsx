@@ -573,7 +573,7 @@ export default function FaceVerificationPage() {
                   <button
                     type="button"
                     onClick={() => { stopCamera(); router.push('/forgot-password'); }}
-                    className="inline-flex min-w-[190px] items-center justify-center gap-3 rounded-lg bg-[#dc3048] px-5 py-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#c3263d]"
+                    className="inline-flex min-w-[190px] items-center justify-center gap-3 rounded-lg bg-[#31005B] px-5 py-4 text-sm font-semibold text-white shadow-[0_8px_25px_rgba(49,0,91,0.3)] transition hover:bg-[#26004a]"
                   >
                     <Ban size={24} /> <Text>BACK</Text>
                   </button>
