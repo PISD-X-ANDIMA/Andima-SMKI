@@ -2,6 +2,7 @@
 
 import { Text, LanguageInput, useLanguage } from '@/components/language';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabaseClient';
 import { greetingNow, useClientValue } from '@/lib/client-state';
@@ -22,6 +23,8 @@ export default function UpdatePassword2Page() {
   const [successMessage, setSuccessMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const successRedirectRef = useRef<number | null>(null);
+  // BACK & CONFIRM nonaktif selama menyimpan dan setelah sukses (menunggu pindah otomatis ke profil).
+  const actionsDisabled = isSubmitting || Boolean(successMessage);
 
   useEffect(() => {
     void supabase.auth.getSession().then(({ data: { session } }) => {
@@ -112,8 +115,19 @@ export default function UpdatePassword2Page() {
               <PasswordInput id="new-password-2" label="New Password" value={newPassword} onChange={setNewPassword} visible={showNewPassword} setVisible={setShowNewPassword} />
               <PasswordInput id="confirm-password-2" label="Confirm Password" value={confirmPassword} onChange={setConfirmPassword} visible={showConfirmPassword} setVisible={setShowConfirmPassword} />
               {errorMessage && <div role="alert" className="flex items-center gap-2.5 rounded-xl border border-[#DC2626]/30 bg-[#DC2626]/10 p-4 text-xs font-semibold text-[#DC2626] backdrop-blur-md sm:text-sm"><svg aria-hidden="true" className="h-5 w-5 shrink-0 fill-current" viewBox="0 0 20 20"><path d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" /></svg><span><Text dynamic>{errorMessage}</Text></span></div>}
-              <div className="pt-1"><button type="submit" disabled={isSubmitting || Boolean(successMessage)} className="w-full cursor-pointer rounded-xl bg-[#3B6FF5] px-5 py-4 text-sm font-extrabold tracking-wider text-white shadow-[0_8px_25px_rgba(59,111,245,0.4)] transition-all hover:bg-[#2B5CE5] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"><Text>CONFIRM</Text></button></div>
               {successMessage && <div role="status" className="flex items-center gap-2.5 rounded-xl border border-[#059669]/30 bg-[#059669]/10 p-3 text-xs font-semibold text-[#059669] backdrop-blur-md sm:p-4 sm:text-sm"><svg aria-hidden="true" className="h-5 w-5 shrink-0 fill-current" viewBox="0 0 20 20"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg><span className="min-w-0 break-words"><Text dynamic>{successMessage}</Text></span></div>}
+              {/* Tombol BACK + CONFIRM: tata letak & warna sama dengan BACK + NEXT di halaman input email lupa password. */}
+              <div className="grid grid-cols-2 gap-5 pt-2 sm:gap-8">
+                {/* Saat menyimpan dan setelah sukses, BACK ikut nonaktif seperti CONFIRM (Link tidak punya atribut disabled, jadi klik dicegah). */}
+                <Link
+                  href="/profile"
+                  aria-disabled={actionsDisabled}
+                  tabIndex={actionsDisabled ? -1 : undefined}
+                  onClick={(event) => { if (actionsDisabled) event.preventDefault(); }}
+                  className={`flex w-full items-center justify-center rounded-xl bg-[#31005B] px-5 py-4 text-sm font-extrabold uppercase tracking-wider text-white shadow-[0_8px_25px_rgba(49,0,91,0.3)] transition-all active:scale-[0.99] ${actionsDisabled ? 'cursor-not-allowed opacity-50' : ''}`}
+                ><Text>BACK</Text></Link>
+                <button type="submit" disabled={actionsDisabled} className="w-full cursor-pointer rounded-xl bg-[#3B6FF5] px-5 py-4 text-sm font-extrabold tracking-wider text-white shadow-[0_8px_25px_rgba(59,111,245,0.4)] transition-all hover:bg-[#2B5CE5] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"><Text>CONFIRM</Text></button>
+              </div>
             </form>
           </section>
         </div>
